@@ -11,8 +11,9 @@
 #include <cstdio>
 #include <cstring>
 
-int main(int argc, char* argv[]) {
+#include "md_parser.hpp"
 
+int main(int argc, char* argv[]) {
     if (argc < 4) {
         std::cerr << "Usage " << argv[0] << "(<mcast addr> <mcast port>)+ <local ip>" << std::endl;
         return 1;
@@ -99,11 +100,12 @@ int main(int argc, char* argv[]) {
                     return 1;
                 }
                 if (bytes > 0) {
-                    std::cout << "Read " << bytes << std::endl;
-                    for (int b = 0; b < bytes; ++b) {
-                        printf("%hhx:", buf[b]);
-                    }
-                    std::cout << std::endl;
+                    //std::cout << "Read " << bytes << std::endl;
+                    //for (int b = 0; b < bytes; ++b) {
+                        //printf("%hhx:", buf[b]);
+                    //}
+                    //std::cout << std::endl;
+                    parse_md_packet(buf, bytes);
                 }
             }
         }

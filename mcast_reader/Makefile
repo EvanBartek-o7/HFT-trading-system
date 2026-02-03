@@ -1,8 +1,16 @@
 CXX = clang++
 CXXFLAGS = -std=c++17 -Wall -Wextra -Wpedantic -O2
+OBJS = mcast.o md_parser.o
 
-mcast: mcast.cpp
-	$(CXX) $(CXXFLAGS) mcast.cpp -o mcast
+mcast: $(OBJS)
+	$(CXX) $(CXXFLAGS) $(OBJS) -o mcast
+
+mcast.o: mcast.cpp md_parser.hpp
+	$(CXX) $(CXXFLAGS) -c mcast.cpp
+
+md_parser.o: md_parser.cpp md_parser.hpp
+	$(CXX) $(CXXFLAGS) -c md_parser.cpp
 
 clean:
-	rm -f mcast
+	rm -f mcast *.o
+
