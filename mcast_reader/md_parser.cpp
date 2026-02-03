@@ -31,7 +31,7 @@ bool validate_header(const char* buf, size_t len) {
     }
 
     if (hdr->length != len){
-        std::cout <<"header length error "
+        std::cout <<"header length error " << std::endl;
         return false;
     }
 
