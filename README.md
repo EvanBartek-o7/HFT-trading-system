@@ -1,1 +1,3 @@
-# hft_group_7
+SNAPSHOT: 239.0.0.2
+LIVE: 239.0.0.1
+Our interface: 192.168.13.121
