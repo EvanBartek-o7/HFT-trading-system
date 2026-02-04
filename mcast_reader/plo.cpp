@@ -15,12 +15,12 @@ public:
         this->price = p;
         this->total_qty = tq;
         this->num_orders = no;
-        this->order_list.push(oid);
+        this->order_list.push_back(oid);
     }
 
 
     int ADD(int oid, int qty);
-    int DEL(int oid);
+    int DEL(int oid, int qty);
     int MOD(int oid, int new_qty);
     int TRD(int oid, int qty, bool filled);
 
@@ -35,13 +35,13 @@ int PriceLevel::ADD(int oid, int qty) {
     if (qty <= 0) return 1;
     
     //increment quantity
-    this->total_quantity += qty;
+    this->total_qty += qty;
     
     //increment order nums
     this->num_orders++;
 
     //push oid to order queue
-    length = this->order_list.size();
+    unsigned long length = this->order_list.size();
     this->order_list.push_back(oid);
     if (length == order_list.size()) return 2; //order did not push
 
@@ -49,14 +49,14 @@ int PriceLevel::ADD(int oid, int qty) {
     return 0;
 }
 
-int PriceLevel::DEL(int oid, qty) {
+int PriceLevel::DEL(int oid, int qty) {
     //error check
     if (this->total_qty < qty){
         return 1;
     }
     
     //delete from order list
-    length = this->order_list.size();
+    unsigned long length = this->order_list.size();
     this->order_list.remove(oid);  // O(n), fine for now
     if (length == this->order_list.size()) return 2; //order did not delete (oid)
     
@@ -71,7 +71,7 @@ int PriceLevel::MOD(int oid, int delta_qty) {
    //error checks
 
    //change quantity by delta
-   old_qty = this->total_qty;
+   int old_qty = this->total_qty;
    if (old_qty + delta_qty < 0){
        return 1;
    }
@@ -81,7 +81,7 @@ int PriceLevel::MOD(int oid, int delta_qty) {
 
 
    //move oid to back of list
-   length = this->order_list.size();
+   unsigned long length = this->order_list.size();
    this->order_list.remove(oid);
    this->order_list.push_back(oid);
    if (length != this->order_list.size()) return 2;
@@ -99,7 +99,7 @@ int PriceLevel::TRD(int oid, int qty, bool filled) {
     
     if (filled) {
         // fully filled
-        length = this->order_list.size();
+        unsigned long length = this->order_list.size();
         this->order_list.remove(oid);
         if (length != this->order_list.size()) return 2;
         num_orders--;
