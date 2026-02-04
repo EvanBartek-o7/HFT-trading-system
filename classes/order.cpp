@@ -14,4 +14,4 @@ public:
         this->side = sd;
     }
         
-}
+};
