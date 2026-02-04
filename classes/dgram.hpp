@@ -1,7 +1,9 @@
+#pragma once
 #ifndef DGRAM_HPP
 #define DGRAM_HPP
 
 #include <cstdint>
+
 #include <string>
 
 extern const std::string GO_IRISH;
