@@ -1,5 +1,4 @@
 #include <iostream>
-#include <unordered_map>
 #include <list>
 
 class PriceLevel {
@@ -11,91 +10,100 @@ public:
     // FIFO order priority
     std::list<int> order_list;
 
-    // order_id -> quantity
-    std::unordered_map<int, int> order_qty;
 
-    PriceLevel(int p)
-        : price(p), total_qty(0), num_orders(0) {}
+    PriceLevel(int p, int tq, int no, int oid){
+        this->price = p;
+        this->total_qty = tq;
+        this->num_orders = no;
+        this->order_list.push(oid);
+    }
 
-    void Add(int oid, int qty);
-    void Del(int oid);
-    void Mod(int oid, int new_qty);
-    void Trade(int oid, int qty, bool filled);
+
+    int ADD(int oid, int qty);
+    int DEL(int oid);
+    int MOD(int oid, int new_qty);
+    int TRD(int oid, int qty, bool filled);
 
     int get_qty() const {
         return total_qty;
     }
+
 };
 
-void PriceLevel::Add(int oid, int qty) {
-    if (order_qty.count(oid)) {
-        return; // order already exists
-    }
+int PriceLevel::ADD(int oid, int qty) {
+    //error checks
+    if (qty <= 0) return 1;
+    
+    //increment quantity
+    this->total_quantity += qty;
+    
+    //increment order nums
+    this->num_orders++;
 
-    order_list.push_back(oid);
-    order_qty[oid] = qty;
+    //push oid to order queue
+    length = this->order_list.size();
+    this->order_list.push_back(oid);
+    if (length == order_list.size()) return 2; //order did not push
 
-    total_qty += qty;
     num_orders++;
+    return 0;
 }
 
-void PriceLevel::Del(int oid) {
-    auto it = order_qty.find(oid);
-    if (it == order_qty.end()) {
-        return;
+int PriceLevel::DEL(int oid, qty) {
+    //error check
+    if (this->total_qty < qty){
+        return 1;
     }
+    
+    //delete from order list
+    length = this->order_list.size();
+    this->order_list.remove(oid);  // O(n), fine for now
+    if (length == this->order_list.size()) return 2; //order did not delete (oid)
+    
+    //decerement total qty and num orders
+    this->total_qty -= qty;
+    this->num_orders--;
+    return 0;
+    
+}
 
-    int qty = it->second;
+int PriceLevel::MOD(int oid, int delta_qty) {
+   //error checks
+
+   //change quantity by delta
+   old_qty = this->total_qty;
+   if (old_qty + delta_qty < 0){
+       return 1;
+   }
+   else{
+       this->total_qty += delta_qty;
+   }
+
+
+   //move oid to back of list
+   length = this->order_list.size();
+   this->order_list.remove(oid);
+   this->order_list.push_back(oid);
+   if (length != this->order_list.size()) return 2;
+   
+
+   return 0;
+}
+
+int PriceLevel::TRD(int oid, int qty, bool filled) {
+    //error check
+    if (this->total_qty < qty) return 1;
+
+    //decrement traded quantity
     total_qty -= qty;
-    num_orders--;
-
-    order_qty.erase(it);
-    order_list.remove(oid);  // O(n), fine for now
-}
-
-void PriceLevel::Mod(int oid, int new_qty) {
-    auto it = order_qty.find(oid);
-    if (it == order_qty.end()) {
-        return;
-    }
-
-    int old_qty = it->second;
-    total_qty += (new_qty - old_qty);
-
-    it->second = new_qty;
-
-    // move to back of queue
-    order_list.remove(oid);
-    order_list.push_back(oid);
-}
-
-void PriceLevel::Trade(int oid, int qty, bool filled) {
-    auto it = order_qty.find(oid);
-    if (it == order_qty.end()) {
-        return;
-    }
-
-    int& order_q = it->second;
-
-    if (qty > order_q) {
-        qty = order_q; // clamp
-    }
-
-    // reduce total quantity
-    total_qty -= qty;
-
-    if (filled || qty == order_q) {
+    
+    if (filled) {
         // fully filled
-        order_qty.erase(it);
-        order_list.remove(oid);
+        length = this->order_list.size();
+        this->order_list.remove(oid);
+        if (length != this->order_list.size()) return 2;
         num_orders--;
-    } else {
-        // partial fill
-        order_q -= qty;
-
-        // move order to back
-        order_list.remove(oid);
-        order_list.push_back(oid);
     }
+    return 0;
 }
 
