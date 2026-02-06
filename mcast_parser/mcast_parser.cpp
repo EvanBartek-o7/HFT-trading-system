@@ -1,6 +1,8 @@
 #include "mcast_parser.hpp"
-
 #include <cstring>   // std::memcpy, std::memset
+
+static_assert(sizeof(md_header) == EXPECTED_HEADER_SIZE);
+static_assert(sizeof(DGram) == EXPECTED_DGRAM_SIZE);
 
 mcast_parser::mcast_parser(const std::string& mcast_ip, int flag)
     : multicast_ip_(mcast_ip),
@@ -13,18 +15,23 @@ mcast_parser::mcast_parser(const std::string& mcast_ip, int flag)
 
 void mcast_parser::parse_dgram(const char* buffer, size_t length)
 {
-    // Figure out how to read from mcast channel (specified by is_snapshot_ flag)
+    clear_dgram();
 
-    // CHANGE AWAY FROM INSTANTIATION AFTER TMRW
-
-    while (1) {
-        if (buffer) {   
-            for (size_t i = 0; i < length; i++) {
-                
-            }
-        }
+    if (!buffer) {
+        return;
     }
+
+    // Safe copy from wire into properly-aligned object
+    std::memcpy(&dgram, buffer + offset, sizeof(DGram));
+
+    // Optional sanity checks
+    if (dgram.header.magic_number != EXPECTED_MAGIC) {
+        break; // or continue, or drop packet
+    }
+
+    output_dgram = dgram; // Output buffer
 }
+
 
 void mcast_parser::clear_dgram()
 {
