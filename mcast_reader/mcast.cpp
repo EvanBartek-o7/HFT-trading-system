@@ -100,11 +100,12 @@ int main(int argc, char* argv[]) {
                     return 1;
                 }
                 if (bytes > 0) {
-                    //std::cout << "Read " << bytes << std::endl;
-                    //for (int b = 0; b < bytes; ++b) {
-                        //printf("%hhx:", buf[b]);
-                    //}
-                    //std::cout << std::endl;
+                    // std::cout << "Read " << bytes << std::endl;
+                    // for (int b = 0; b < bytes; ++b) {
+                    //     printf("%hhx:", buf[b]);
+                    // }
+                    // std::cout << std::endl;
+
                     parse_md_packet(buf, bytes);
                 }
             }

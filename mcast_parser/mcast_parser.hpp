@@ -5,7 +5,7 @@
 #include <string>
 #include <cstddef>
 
-#include "../dgram/dgram.hpp"
+#include "../classes/dgram.hpp"
 
 class mcast_parser {
 public:
@@ -13,7 +13,7 @@ public:
 
     DGram output_dgram;
 
-    void parse_dgram(const char* buffer);
+    void parse_dgram(const char* buffer, size_t length);
     void clear_dgram();
 
 private:

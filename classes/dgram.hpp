@@ -42,6 +42,6 @@ struct DGram {
     int32_t  price;
     uint32_t quantity;
     SIDE     aggressor_side;
-};
+} __attribute__((packed));
 
 #endif // DGRAM_HPP
