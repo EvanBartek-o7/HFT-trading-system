@@ -4,7 +4,11 @@
 
 #include <queue>
 #include <unordered_map>
+#include <vector>
+#include <algorithm>
 #include <cstdint>
+#include <cstdio>
+
 
 #include "plo.hpp"
 #include "dgram.hpp"

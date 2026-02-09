@@ -240,19 +240,50 @@ int32_t OrderBook::getSpread() {
 }
 
 void OrderBook::printBook() const {
-    std::cout << "=== ORDER BOOK ===" << std::endl;
+    std::cout << "\n=== ORDER BOOK ===" << std::endl;
     
-    std::cout << "Orders tracked: " << orderIdToOrderMap.size() << std::endl;
-    std::cout << "Price levels: " << priceToPLOMap.size() << std::endl;
+    // Collect asks (need to iterate through map since we can't iterate heap)
+    std::vector<PriceLevel*> asks;
+    std::vector<PriceLevel*> bids;
     
     for (const auto& pair : priceToPLOMap) {
         PriceLevel* plo = pair.second;
-        std::cout << (plo->is_bid ? "BID " : "ASK ")
-                  << "Price: " << plo->price
-                  << " Qty: " << plo->total_qty
-                  << " Orders: " << plo->num_orders
-                  << std::endl;
+        if (plo->is_bid) {
+            bids.push_back(plo);
+        } else {
+            asks.push_back(plo);
+        }
     }
     
-    std::cout << "==================" << std::endl;
+    // Sort asks ascending (lowest first, displayed at bottom near spread)
+    std::sort(asks.begin(), asks.end(), [](PriceLevel* a, PriceLevel* b) {
+        return a->price > b->price;  // Highest ask at top
+    });
+    
+    // Sort bids descending (highest first, displayed at top near spread)
+    std::sort(bids.begin(), bids.end(), [](PriceLevel* a, PriceLevel* b) {
+        return a->price > b->price;  // Highest bid at top
+    });
+    
+    // Print asks (highest to lowest)
+    std::cout << "      ASKS" << std::endl;
+    std::cout << "  Price    | Qty    | Orders" << std::endl;
+    std::cout << "  ---------+--------+-------" << std::endl;
+    for (const auto& plo : asks) {
+        std::printf("  %8d | %6u | %u\n", plo->price, plo->total_qty, plo->num_orders);
+    }
+    
+    // Print spread
+    std::cout << "  ========= SPREAD =========" << std::endl;
+    
+    // Print bids (highest to lowest)
+    for (const auto& plo : bids) {
+        std::printf("  %8d | %6u | %u\n", plo->price, plo->total_qty, plo->num_orders);
+    }
+    std::cout << "  ---------+--------+-------" << std::endl;
+    std::cout << "      BIDS" << std::endl;
+    
+    std::cout << "\nTotal Orders: " << orderIdToOrderMap.size();
+    std::cout << " | Price Levels: " << priceToPLOMap.size() << std::endl;
+    std::cout << "===================\n" << std::endl;
 }

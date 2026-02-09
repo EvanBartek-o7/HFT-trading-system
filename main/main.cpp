@@ -1,3 +1,5 @@
+#include "main.hpp"
+
 #include <sys/socket.h>
 #include <arpa/inet.h>
 #include <netinet/in.h>
@@ -128,7 +130,7 @@ int main(int argc, char* argv[]) {
     // Instantiate classes
     // ------------------------------------------------------------------------
     OrderBook book;
-    mcast_parser parser("", 0);  // IP not needed for parsing
+    mcast_parser parser("", 0);
 
     // TODO: Instantiate model evaluator
     // TODO: Instantiate strategy engine
@@ -172,7 +174,6 @@ int main(int argc, char* argv[]) {
     bool running = true;
 
     while (running) {
-        // Wait for events (0 timeout = non-blocking)
         int nfds = epoll_wait(epoll_fd, events, 16, 0);
 
         if (nfds < 0) {
@@ -214,6 +215,7 @@ int main(int argc, char* argv[]) {
                 // Log error but continue processing
                 // std::cerr << "handleDGram error: " << result << std::endl;
             }
+            book.printBook();
 
             // ----------------------------------------------------------------
             // 4. Evaluate models
