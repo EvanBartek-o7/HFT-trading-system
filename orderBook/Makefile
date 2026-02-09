@@ -8,20 +8,32 @@ PARSER_DIR := ../mcast_parser
 BUILD_DIR := build
 
 # Source files
-OBJS := $(BUILD_DIR)/orderBook.o $(BUILD_DIR)/plo.o $(BUILD_DIR)/mcast_parser.o
+OBJS := $(BUILD_DIR)/orderBook.o $(BUILD_DIR)/plo.o
+OBJS_WITH_PARSER := $(OBJS) $(BUILD_DIR)/mcast_parser.o
 
-# Test
-TEST_OBJ := $(BUILD_DIR)/orderBookTest.o
-TEST_BIN := $(BUILD_DIR)/test_orderbook
+# Tests
+UNIT_TEST_OBJ := $(BUILD_DIR)/orderBookTest.o
+UNIT_TEST_BIN := $(BUILD_DIR)/test_unit
 
-.PHONY: all clean test
+INTEGRATION_TEST_OBJ := $(BUILD_DIR)/orderBookIntegrationTest.o
+INTEGRATION_TEST_BIN := $(BUILD_DIR)/test_integration
 
-all: test
+.PHONY: all clean test unit integration
 
-test: $(TEST_BIN)
-	./$(TEST_BIN)
+all: unit integration
 
-$(TEST_BIN): $(OBJS) $(TEST_OBJ) | $(BUILD_DIR)
+test: unit integration
+
+unit: $(UNIT_TEST_BIN)
+	./$(UNIT_TEST_BIN)
+
+integration: $(INTEGRATION_TEST_BIN)
+	./$(INTEGRATION_TEST_BIN)
+
+$(UNIT_TEST_BIN): $(OBJS) $(UNIT_TEST_OBJ) | $(BUILD_DIR)
+	$(CXX) $(CXXFLAGS) -o $@ $^ $(LDFLAGS)
+
+$(INTEGRATION_TEST_BIN): $(OBJS_WITH_PARSER) $(INTEGRATION_TEST_OBJ) | $(BUILD_DIR)
 	$(CXX) $(CXXFLAGS) -o $@ $^ $(LDFLAGS)
 
 $(BUILD_DIR)/orderBook.o: orderBook.cpp orderBook.hpp | $(BUILD_DIR)
@@ -34,7 +46,10 @@ $(BUILD_DIR)/mcast_parser.o: $(PARSER_DIR)/mcast_parser.cpp $(PARSER_DIR)/mcast_
 	$(CXX) $(CXXFLAGS) -I$(CLASSES_DIR) -c -o $@ $(PARSER_DIR)/mcast_parser.cpp
 
 $(BUILD_DIR)/orderBookTest.o: orderBookTest.cpp orderBook.hpp | $(BUILD_DIR)
-	$(CXX) $(CXXFLAGS) -I$(CLASSES_DIR) -I$(PARSER_DIR) -c -o $@ orderBookTest.cpp
+	$(CXX) $(CXXFLAGS) -I$(CLASSES_DIR) -c -o $@ orderBookTest.cpp
+
+$(BUILD_DIR)/orderBookIntegrationTest.o: orderBookIntegrationTest.cpp orderBook.hpp | $(BUILD_DIR)
+	$(CXX) $(CXXFLAGS) -I$(CLASSES_DIR) -I$(PARSER_DIR) -c -o $@ orderBookIntegrationTest.cpp
 
 $(BUILD_DIR):
 	mkdir -p $(BUILD_DIR)
