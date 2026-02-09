@@ -1,5 +1,6 @@
 #include "orderBook.hpp"
 #include <iostream>
+#include <algorithm>
 
 OrderBook::OrderBook() {}
 
@@ -8,53 +9,41 @@ OrderBook::~OrderBook() {
 }
 
 void OrderBook::clear() {
-    // Free all PriceLevel objects
     for (auto& pair : priceToPLOMap) {
         delete pair.second;
     }
     priceToPLOMap.clear();
     orderIdToOrderMap.clear();
     
-    // Clear heaps (pointers already deleted above)
     while (!maxBidHeap.empty()) maxBidHeap.pop();
     while (!minAskHeap.empty()) minAskHeap.pop();
 }
 
-int OrderBook::handleDGram(const DGram& dgram) {
-    switch (dgram.header.msg_type) {
-        case MSG_TYPE::NEW_ORDER:
-            return handleNewOrder(dgram);
-        case MSG_TYPE::DELETE_ORDER:
-            return handleDeleteOrder(dgram);
-        case MSG_TYPE::MODIFY_ORDER:
-            return handleModifyOrder(dgram);
-        case MSG_TYPE::TRADE:
-            return handleTrade(dgram);
-        case MSG_TYPE::HEARTBEAT:
-        case MSG_TYPE::TRADE_SUMMARY:
-        case MSG_TYPE::SNAPSHOT_INFO:
-            // Ignore these for now
-            return 0;
-        default:
-            return -1;  // Unknown message type
-    }
-}
+int OrderBook::handleNewOrder(const new_order& msg) {
+    uint64_t order_id = msg.order_id;
+    uint32_t symbol = msg.symbol;
+    int32_t price = msg.price;
+    uint32_t quantity = msg.quantity;
+    SIDE side = msg.side;
 
-int OrderBook::handleNewOrder(const DGram& dgram) {
-    uint64_t order_id = dgram.order_id;
-    int32_t price = dgram.price;
-    uint32_t quantity = dgram.quantity;
-    bool is_bid = (dgram.aggressor_side == SIDE::BUY);
+    // Validate side
+    if (side != SIDE::BUY && side != SIDE::SELL) {
+        std::cerr << "ERROR: Invalid side value " << static_cast<int>(side) 
+                  << " for NEW_ORDER (order_id=" << order_id << ")" << std::endl;
+        return OB_ERR_INVALID_SIDE;
+    }
+
+    bool is_bid = (side == SIDE::BUY);
 
     // Check if order already exists
     if (orderIdToOrderMap.find(order_id) != orderIdToOrderMap.end()) {
-        return 1;  // Duplicate order
+        std::cerr << "ERROR: Duplicate order_id " << order_id << std::endl;
+        return OB_ERR_DUPLICATE_ORDER;
     }
 
     // Check if price level exists
     auto it = priceToPLOMap.find(price);
     if (it == priceToPLOMap.end()) {
-        // Create new price level
         PriceLevel* newLevel = new PriceLevel(price, quantity, 1, order_id, is_bid);
         priceToPLOMap[price] = newLevel;
 
@@ -64,121 +53,109 @@ int OrderBook::handleNewOrder(const DGram& dgram) {
             minAskHeap.push(newLevel);
         }
     } else {
-        // Add to existing price level
         int result = it->second->ADD(order_id, quantity);
         if (result != 0) return result;
     }
 
-    // Track the order
-    orderIdToOrderMap[order_id] = {order_id, price, quantity, is_bid};
+    orderIdToOrderMap[order_id] = {order_id, symbol, price, quantity, is_bid};
 
-    return 0;
+    return OB_SUCCESS;
 }
 
-int OrderBook::handleDeleteOrder(const DGram& dgram) {
-    uint64_t order_id = dgram.order_id;
+int OrderBook::handleDeleteOrder(const delete_order& msg) {
+    uint64_t order_id = msg.order_id;
 
-    // Find the order
     auto orderIt = orderIdToOrderMap.find(order_id);
     if (orderIt == orderIdToOrderMap.end()) {
-        return 1;  // Order not found
+        std::cerr << "ERROR: DELETE_ORDER for unknown order_id " << order_id << std::endl;
+        return OB_ERR_ORDER_NOT_FOUND;
     }
 
     Order& order = orderIt->second;
     int32_t price = order.price;
     uint32_t quantity = order.quantity;
 
-    // Find the price level
     auto ploIt = priceToPLOMap.find(price);
     if (ploIt == priceToPLOMap.end()) {
-        return 2;  // Price level not found
+        std::cerr << "ERROR: Price level not found for price " << price << std::endl;
+        return OB_ERR_PRICE_LEVEL_NOT_FOUND;
     }
 
-    // Delete from price level
     int result = ploIt->second->DEL(order_id, quantity);
     if (result != 0) return result;
 
-    // Remove order from map
     orderIdToOrderMap.erase(orderIt);
 
-    // Clean up empty price level
     if (ploIt->second->is_empty()) {
         removePriceLevel(price);
     }
 
-    return 0;
+    return OB_SUCCESS;
 }
 
-int OrderBook::handleModifyOrder(const DGram& dgram) {
-    uint64_t order_id = dgram.order_id;
-    uint32_t new_quantity = dgram.quantity;
+int OrderBook::handleModifyOrder(const modify_order& msg) {
+    uint64_t order_id = msg.order_id;
+    uint32_t new_quantity = msg.quantity;
 
-    // Find the order
     auto orderIt = orderIdToOrderMap.find(order_id);
     if (orderIt == orderIdToOrderMap.end()) {
-        return 1;  // Order not found
+        std::cerr << "ERROR: MODIFY_ORDER for unknown order_id " << order_id << std::endl;
+        return OB_ERR_ORDER_NOT_FOUND;
     }
 
     Order& order = orderIt->second;
     int32_t price = order.price;
     int32_t delta_qty = static_cast<int32_t>(new_quantity) - static_cast<int32_t>(order.quantity);
 
-    // Find the price level
     auto ploIt = priceToPLOMap.find(price);
     if (ploIt == priceToPLOMap.end()) {
-        return 2;  // Price level not found
+        std::cerr << "ERROR: Price level not found for price " << price << std::endl;
+        return OB_ERR_PRICE_LEVEL_NOT_FOUND;
     }
 
-    // Modify on price level
     int result = ploIt->second->MOD(order_id, delta_qty);
     if (result != 0) return result;
 
-    // Update order quantity
     order.quantity = new_quantity;
 
-    return 0;
+    return OB_SUCCESS;
 }
 
-int OrderBook::handleTrade(const DGram& dgram) {
-    uint64_t order_id = dgram.order_id;
-    uint32_t trade_qty = dgram.quantity;
+int OrderBook::handleTrade(const trade& msg) {
+    uint64_t order_id = msg.order_id;
+    uint32_t trade_qty = msg.quantity;
 
-    // Find the order
     auto orderIt = orderIdToOrderMap.find(order_id);
     if (orderIt == orderIdToOrderMap.end()) {
-        return 1;  // Order not found
+        std::cerr << "ERROR: TRADE for unknown order_id " << order_id << std::endl;
+        return OB_ERR_ORDER_NOT_FOUND;
     }
 
     Order& order = orderIt->second;
     int32_t price = order.price;
 
-    // Find the price level
     auto ploIt = priceToPLOMap.find(price);
     if (ploIt == priceToPLOMap.end()) {
-        return 2;  // Price level not found
+        std::cerr << "ERROR: Price level not found for price " << price << std::endl;
+        return OB_ERR_PRICE_LEVEL_NOT_FOUND;
     }
 
-    // Determine if fully filled
     bool filled = (trade_qty >= order.quantity);
 
-    // Execute trade on price level
     int result = ploIt->second->TRD(order_id, trade_qty, filled);
     if (result != 0) return result;
 
     if (filled) {
-        // Remove order
         orderIdToOrderMap.erase(orderIt);
 
-        // Clean up empty price level
         if (ploIt->second->is_empty()) {
             removePriceLevel(price);
         }
     } else {
-        // Update remaining quantity
         order.quantity -= trade_qty;
     }
 
-    return 0;
+    return OB_SUCCESS;
 }
 
 void OrderBook::removePriceLevel(int32_t price) {
@@ -187,13 +164,11 @@ void OrderBook::removePriceLevel(int32_t price) {
         delete it->second;
         priceToPLOMap.erase(it);
     }
-    // Note: stale pointers in heaps will be cleaned by cleanBidHeap/cleanAskHeap
 }
 
 void OrderBook::cleanBidHeap() {
     while (!maxBidHeap.empty()) {
         PriceLevel* top = maxBidHeap.top();
-        // Check if this price level still exists and is not empty
         auto it = priceToPLOMap.find(top->price);
         if (it == priceToPLOMap.end() || it->second != top || top->is_empty()) {
             maxBidHeap.pop();
@@ -206,7 +181,6 @@ void OrderBook::cleanBidHeap() {
 void OrderBook::cleanAskHeap() {
     while (!minAskHeap.empty()) {
         PriceLevel* top = minAskHeap.top();
-        // Check if this price level still exists and is not empty
         auto it = priceToPLOMap.find(top->price);
         if (it == priceToPLOMap.end() || it->second != top || top->is_empty()) {
             minAskHeap.pop();
@@ -233,7 +207,7 @@ int32_t OrderBook::getSpread() {
     PriceLevel* bestAsk = getBestAsk();
     
     if (!bestBid || !bestAsk) {
-        return -1;  // No valid spread
+        return -1;
     }
     
     return bestAsk->price - bestBid->price;
@@ -242,7 +216,6 @@ int32_t OrderBook::getSpread() {
 void OrderBook::printBook() const {
     std::cout << "\n=== ORDER BOOK ===" << std::endl;
     
-    // Collect asks (need to iterate through map since we can't iterate heap)
     std::vector<PriceLevel*> asks;
     std::vector<PriceLevel*> bids;
     
@@ -255,17 +228,14 @@ void OrderBook::printBook() const {
         }
     }
     
-    // Sort asks ascending (lowest first, displayed at bottom near spread)
     std::sort(asks.begin(), asks.end(), [](PriceLevel* a, PriceLevel* b) {
-        return a->price > b->price;  // Highest ask at top
+        return a->price > b->price;
     });
     
-    // Sort bids descending (highest first, displayed at top near spread)
     std::sort(bids.begin(), bids.end(), [](PriceLevel* a, PriceLevel* b) {
-        return a->price > b->price;  // Highest bid at top
+        return a->price > b->price;
     });
     
-    // Print asks (highest to lowest)
     std::cout << "      ASKS" << std::endl;
     std::cout << "  Price    | Qty    | Orders" << std::endl;
     std::cout << "  ---------+--------+-------" << std::endl;
@@ -273,10 +243,8 @@ void OrderBook::printBook() const {
         std::printf("  %8d | %6u | %u\n", plo->price, plo->total_qty, plo->num_orders);
     }
     
-    // Print spread
     std::cout << "  ========= SPREAD =========" << std::endl;
     
-    // Print bids (highest to lowest)
     for (const auto& plo : bids) {
         std::printf("  %8d | %6u | %u\n", plo->price, plo->total_qty, plo->num_orders);
     }

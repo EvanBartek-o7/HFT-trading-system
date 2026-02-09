@@ -3,8 +3,8 @@
 #define DGRAM_HPP
 
 #include <cstdint>
-
 #include <string>
+#include <algorithm>
 
 extern const std::string GO_IRISH;
 extern const uint64_t MAGIC_NUMBER;
@@ -35,13 +35,56 @@ struct md_header {
     MSG_TYPE msg_type;
 } __attribute__((packed));
 
-struct DGram {
+struct new_order {
     md_header header;
-
     uint64_t order_id;
-    int32_t  price;
+    uint32_t symbol;
+    SIDE side;
     uint32_t quantity;
-    SIDE     aggressor_side;
+    int32_t price;
+    uint8_t flags;
 } __attribute__((packed));
+
+struct delete_order {
+    md_header header;
+    uint64_t order_id;
+} __attribute__((packed));
+
+struct modify_order {
+    md_header header;
+    uint64_t order_id;
+    SIDE side;
+    uint32_t quantity;
+    int32_t price;
+} __attribute__((packed));
+
+struct trade {
+    md_header header;
+    uint64_t order_id;
+    uint32_t quantity;
+    int32_t price;
+} __attribute__((packed));
+
+struct trade_summary {
+    md_header header;
+    uint32_t symbol;
+    SIDE aggressor_side;
+    uint32_t total_quantity;
+    int32_t last_price;
+} __attribute__((packed));
+
+struct snapshot_info {
+    md_header header;
+    uint32_t symbol;
+    uint32_t bid_count;
+    uint32_t ask_count;
+    uint32_t last_md_seq_num;
+} __attribute__((packed));
+
+static const uint16_t MAX_MSG_SIZE = std::max(sizeof(new_order), 
+    std::max(sizeof(delete_order), 
+    std::max(sizeof(modify_order), 
+    std::max(sizeof(trade), 
+    std::max(sizeof(trade_summary), sizeof(snapshot_info))))));
 
 #endif // DGRAM_HPP

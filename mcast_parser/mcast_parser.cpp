@@ -1,8 +1,5 @@
 #include "mcast_parser.hpp"
-#include <cstring>   // std::memcpy, std::memset
-
-// static_assert(sizeof(md_header) == EXPECTED_HEADER_SIZE);
-// static_assert(sizeof(DGram) == EXPECTED_DGRAM_SIZE);
+#include <cstring>
 
 mcast_parser::mcast_parser(const std::string& mcast_ip, int flag)
     : multicast_ip_(mcast_ip),
@@ -11,44 +8,63 @@ mcast_parser::mcast_parser(const std::string& mcast_ip, int flag)
     clear_dgram();
 }
 
-void mcast_parser::parse_dgram(const char* buffer, size_t length)
+void mcast_parser::parse_dgram(const char* buffer, std::size_t length)
 {
-    /*
-    struct md_header {
-        uint64_t magic_number;
-        uint16_t length;
-        uint32_t seq_num;
-        uint64_t timestamp;
-        MSG_TYPE msg_type;
-    } __attribute__((packed));
-
-    struct DGram {
-        md_header header;
-
-        uint64_t order_id;
-        int32_t  price;
-        uint32_t quantity;
-        SIDE     aggressor_side;
-    }; __attribute__((packed));
-
-    */
-
     clear_dgram();
 
-    if (!buffer) {
+    if (!buffer || length < sizeof(md_header)) {
         return;
     }
 
-    const md_header* hdr = reinterpret_cast<const md_header*>(buffer);
+    // Parse header first
+    std::memcpy(&header, buffer, sizeof(md_header));
 
-    std::memcpy(&dgram, buffer, sizeof(DGram));
-    output_dgram = dgram; // Output buffer
+    // Parse body based on message type
+    switch (header.msg_type) {
+        case MSG_TYPE::NEW_ORDER:
+            if (length >= sizeof(new_order)) {
+                std::memcpy(&new_order_msg, buffer, sizeof(new_order));
+            }
+            break;
+        case MSG_TYPE::DELETE_ORDER:
+            if (length >= sizeof(delete_order)) {
+                std::memcpy(&delete_order_msg, buffer, sizeof(delete_order));
+            }
+            break;
+        case MSG_TYPE::MODIFY_ORDER:
+            if (length >= sizeof(modify_order)) {
+                std::memcpy(&modify_order_msg, buffer, sizeof(modify_order));
+            }
+            break;
+        case MSG_TYPE::TRADE:
+            if (length >= sizeof(trade)) {
+                std::memcpy(&trade_msg, buffer, sizeof(trade));
+            }
+            break;
+        case MSG_TYPE::TRADE_SUMMARY:
+            if (length >= sizeof(trade_summary)) {
+                std::memcpy(&trade_summary_msg, buffer, sizeof(trade_summary));
+            }
+            break;
+        case MSG_TYPE::SNAPSHOT_INFO:
+            if (length >= sizeof(snapshot_info)) {
+                std::memcpy(&snapshot_info_msg, buffer, sizeof(snapshot_info));
+            }
+            break;
+        case MSG_TYPE::HEARTBEAT:
+        default:
+            break;
+    }
 }
-
 
 void mcast_parser::clear_dgram()
 {
     std::memset(buffer_, 0, sizeof(buffer_));
-    std::memset(&dgram, 0, sizeof(DGram));
-    std::memset(&output_dgram, 0, sizeof(DGram));
+    std::memset(&header, 0, sizeof(md_header));
+    std::memset(&new_order_msg, 0, sizeof(new_order));
+    std::memset(&delete_order_msg, 0, sizeof(delete_order));
+    std::memset(&modify_order_msg, 0, sizeof(modify_order));
+    std::memset(&trade_msg, 0, sizeof(trade));
+    std::memset(&trade_summary_msg, 0, sizeof(trade_summary));
+    std::memset(&snapshot_info_msg, 0, sizeof(snapshot_info));
 }

@@ -9,12 +9,20 @@
 #include <cstdint>
 #include <cstdio>
 
-
 #include "plo.hpp"
 #include "dgram.hpp"
 
+// Error codes
+constexpr int OB_SUCCESS = 0;
+constexpr int OB_ERR_ORDER_NOT_FOUND = 1;
+constexpr int OB_ERR_PRICE_LEVEL_NOT_FOUND = 2;
+constexpr int OB_ERR_UNKNOWN_MSG_TYPE = -1;
+constexpr int OB_ERR_INVALID_SIDE = -2;
+constexpr int OB_ERR_DUPLICATE_ORDER = -3;
+
 struct Order {
     uint64_t order_id;
+    uint32_t symbol;
     int32_t  price;
     uint32_t quantity;
     bool     is_bid;
@@ -22,33 +30,32 @@ struct Order {
 
 class OrderBook {
 public:
-    // Comparators for heaps
     struct BidComparator {
         bool operator()(PriceLevel* a, PriceLevel* b) const {
-            return a->price < b->price;  // Max-heap: highest price first
+            return a->price < b->price;
         }
     };
 
     struct AskComparator {
         bool operator()(PriceLevel* a, PriceLevel* b) const {
-            return a->price > b->price;  // Min-heap: lowest price first
+            return a->price > b->price;
         }
     };
 
-    // Data structures
     std::priority_queue<PriceLevel*, std::vector<PriceLevel*>, BidComparator> maxBidHeap;
     std::priority_queue<PriceLevel*, std::vector<PriceLevel*>, AskComparator> minAskHeap;
     std::unordered_map<uint64_t, Order> orderIdToOrderMap;
     std::unordered_map<int32_t, PriceLevel*> priceToPLOMap;
 
-    // Constructor / Destructor
     OrderBook();
     ~OrderBook();
 
-    // Main entry point - called by parser in main loop
-    int handleDGram(const DGram& dgram);
+    // Handlers for each message type
+    int handleNewOrder(const new_order& msg);
+    int handleDeleteOrder(const delete_order& msg);
+    int handleModifyOrder(const modify_order& msg);
+    int handleTrade(const trade& msg);
 
-    // Utility methods
     PriceLevel* getBestBid();
     PriceLevel* getBestAsk();
     int32_t getSpread();
@@ -56,17 +63,8 @@ public:
     void clear();
 
 private:
-    // Internal handlers for each message type
-    int handleNewOrder(const DGram& dgram);
-    int handleDeleteOrder(const DGram& dgram);
-    int handleModifyOrder(const DGram& dgram);
-    int handleTrade(const DGram& dgram);
-
-    // Heap maintenance - removes empty/stale price levels from top
     void cleanBidHeap();
     void cleanAskHeap();
-
-    // Helper to remove empty price level from book
     void removePriceLevel(int32_t price);
 };
 
