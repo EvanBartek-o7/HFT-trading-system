@@ -1,17 +1,4 @@
-#include <iostream>
+#include order.hpp
 
-class Order{
-public:
-    int seq_num;
-    int prc;
-    int qty;
-    int side;
-
-    Order(int sn, int p, int q, int sd){
-        this->seq_num = sn;
-        this->prc = p;
-        this->qty = q;
-        this->side = sd;
-    }
-        
-};
+Order::Order(int32_t sn, uint32_t p, uint32_t q, int sd)
+: seq_num(sn), prc(p), qty(q), side(sd){};
