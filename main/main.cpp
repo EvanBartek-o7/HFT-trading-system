@@ -63,14 +63,6 @@ void print_struct_sizes() {
     std::cout << "  sizeof(trade):        " << sizeof(trade) << std::endl;
     std::cout << "  sizeof(trade_summary):" << sizeof(trade_summary) << std::endl;
     std::cout << "  sizeof(snapshot_info):" << sizeof(snapshot_info) << std::endl;
-    std::cout << "  Offsets in new_order:" << std::endl;
-    std::cout << "    header:    0" << std::endl;
-    std::cout << "    order_id:  " << offsetof(new_order, order_id) << std::endl;
-    std::cout << "    symbol:    " << offsetof(new_order, symbol) << std::endl;
-    std::cout << "    side:      " << offsetof(new_order, side) << std::endl;
-    std::cout << "    quantity:  " << offsetof(new_order, quantity) << std::endl;
-    std::cout << "    price:     " << offsetof(new_order, price) << std::endl;
-    std::cout << "    flags:     " << offsetof(new_order, flags) << std::endl;
     std::cout << "====================" << std::endl;
 }
 
@@ -206,6 +198,150 @@ OrderBook* get_or_create_book(std::unordered_map<uint32_t, OrderBook*>& books, u
     return it->second;
 }
 
+// Process a single parsed message
+int process_message(const ParsedPacket& packet, 
+                    std::unordered_map<uint32_t, OrderBook*>& books,
+                    uint64_t msg_count,
+                    bool verbose) {
+    int result = 0;
+    uint32_t symbol = 0;
+    OrderBook* book = nullptr;
+
+    switch (packet.msg_type) {
+        case MSG_TYPE::NEW_ORDER: {
+            const auto& msg = std::get<new_order>(packet.message);
+            symbol = msg.symbol;
+            book = get_or_create_book(books, symbol);
+            
+            if (verbose) {
+                std::cout << "[" << msg_count << "] NEW_ORDER: "
+                          << "seq=" << packet.seq_num
+                          << " sym=" << symbol
+                          << " oid=" << msg.order_id
+                          << " side=" << side_to_string(msg.side)
+                          << " qty=" << msg.quantity
+                          << " price=" << msg.price
+                          << std::endl;
+            }
+            result = book->handleNewOrder(msg);
+            break;
+        }
+
+        case MSG_TYPE::DELETE_ORDER: {
+            const auto& msg = std::get<delete_order>(packet.message);
+            
+            if (verbose) {
+                std::cout << "[" << msg_count << "] DELETE_ORDER: "
+                          << "seq=" << packet.seq_num
+                          << " oid=" << msg.order_id
+                          << std::endl;
+            }
+            
+            // Find which book has this order
+            for (auto& pair : books) {
+                if (pair.second->orderIdToOrderMap.find(msg.order_id) != 
+                    pair.second->orderIdToOrderMap.end()) {
+                    result = pair.second->handleDeleteOrder(msg);
+                    break;
+                }
+            }
+            break;
+        }
+
+        case MSG_TYPE::MODIFY_ORDER: {
+            const auto& msg = std::get<modify_order>(packet.message);
+            
+            if (verbose) {
+                std::cout << "[" << msg_count << "] MODIFY_ORDER: "
+                          << "seq=" << packet.seq_num
+                          << " oid=" << msg.order_id
+                          << " side=" << side_to_string(msg.side)
+                          << " qty=" << msg.quantity
+                          << " price=" << msg.price
+                          << std::endl;
+            }
+            
+            // Find which book has this order
+            for (auto& pair : books) {
+                if (pair.second->orderIdToOrderMap.find(msg.order_id) != 
+                    pair.second->orderIdToOrderMap.end()) {
+                    result = pair.second->handleModifyOrder(msg);
+                    break;
+                }
+            }
+            break;
+        }
+
+        case MSG_TYPE::TRADE: {
+            const auto& msg = std::get<trade>(packet.message);
+            
+            if (verbose) {
+                std::cout << "[" << msg_count << "] TRADE: "
+                          << "seq=" << packet.seq_num
+                          << " oid=" << msg.order_id
+                          << " qty=" << msg.quantity
+                          << " price=" << msg.price
+                          << std::endl;
+            }
+            
+            // Find which book has this order
+            for (auto& pair : books) {
+                if (pair.second->orderIdToOrderMap.find(msg.order_id) != 
+                    pair.second->orderIdToOrderMap.end()) {
+                    result = pair.second->handleTrade(msg);
+                    break;
+                }
+            }
+            break;
+        }
+
+        case MSG_TYPE::HEARTBEAT:
+            if (verbose) {
+                std::cout << "[" << msg_count << "] HEARTBEAT seq=" << packet.seq_num << std::endl;
+            }
+            break;
+
+        case MSG_TYPE::TRADE_SUMMARY: {
+            const auto& msg = std::get<trade_summary>(packet.message);
+            
+            if (verbose) {
+                std::cout << "[" << msg_count << "] TRADE_SUMMARY: "
+                          << "seq=" << packet.seq_num
+                          << " sym=" << msg.symbol
+                          << " side=" << side_to_string(msg.aggressor_side)
+                          << " qty=" << msg.total_quantity
+                          << " price=" << msg.last_price
+                          << std::endl;
+            }
+            break;
+        }
+
+        case MSG_TYPE::SNAPSHOT_INFO: {
+            const auto& msg = std::get<snapshot_info>(packet.message);
+            
+            if (verbose) {
+                std::cout << "[" << msg_count << "] SNAPSHOT_INFO: "
+                          << "seq=" << packet.seq_num
+                          << " sym=" << msg.symbol
+                          << " bids=" << msg.bid_count
+                          << " asks=" << msg.ask_count
+                          << " last_seq=" << msg.last_md_seq_num
+                          << std::endl;
+            }
+            break;
+        }
+
+        default:
+            if (verbose) {
+                std::cerr << "[" << msg_count << "] Unknown msg_type: " 
+                          << static_cast<int>(packet.msg_type) << std::endl;
+            }
+            break;
+    }
+
+    return result;
+}
+
 // ============================================================================
 // Main
 // ============================================================================
@@ -293,6 +429,7 @@ int main(int argc, char* argv[]) {
     epoll_event events[16];
     bool running = true;
     uint64_t msg_count = 0;
+    uint64_t packet_count = 0;
     uint32_t last_seq_num = 0;
 
     while (running) {
@@ -320,132 +457,31 @@ int main(int argc, char* argv[]) {
                 continue;
             }
 
-            msg_count++;
-
-            // Parse message
-            parser.parse_dgram(buf, static_cast<std::size_t>(bytes));
-            last_seq_num = parser.header.seq_num;
+            packet_count++;
 
             // Verbose: print raw bytes
             if (verbose) {
-                std::cout << "\n########## MESSAGE #" << msg_count << " | SEQ#: " << last_seq_num << " ##########" << std::endl;
+                std::cout << "\n########## PACKET #" << packet_count << " (" << bytes << " bytes) ##########" << std::endl;
                 print_hex_dump(buf, static_cast<std::size_t>(bytes));
             }
 
-            // Handle based on message type
-            int result = 0;
-            uint32_t symbol = 0;
-            OrderBook* book = nullptr;
+            // Parse all messages in packet
+            std::vector<ParsedPacket> messages = parser.parse_packet(buf, static_cast<std::size_t>(bytes));
 
-            switch (parser.get_msg_type()) {
-                case MSG_TYPE::NEW_ORDER:
-                    symbol = parser.new_order_msg.symbol;
-                    book = get_or_create_book(books, symbol);
-                    
-                    if (verbose) {
-                        std::cout << "[" << msg_count << "] NEW_ORDER: "
-                                  << "sym=" << symbol
-                                  << " oid=" << parser.new_order_msg.order_id
-                                  << " side=" << side_to_string(parser.new_order_msg.side)
-                                  << " qty=" << parser.new_order_msg.quantity
-                                  << " price=" << parser.new_order_msg.price
-                                  << std::endl;
-                    }
-                    result = book->handleNewOrder(parser.new_order_msg);
-                    break;
-
-                case MSG_TYPE::DELETE_ORDER:
-                    if (verbose) {
-                        std::cout << "[" << msg_count << "] DELETE_ORDER: "
-                                  << "oid=" << parser.delete_order_msg.order_id
-                                  << std::endl;
-                    }
-                    // Find which book has this order
-                    for (auto& pair : books) {
-                        if (pair.second->orderIdToOrderMap.find(parser.delete_order_msg.order_id) != 
-                            pair.second->orderIdToOrderMap.end()) {
-                            result = pair.second->handleDeleteOrder(parser.delete_order_msg);
-                            break;
-                        }
-                    }
-                    break;
-
-                case MSG_TYPE::MODIFY_ORDER:
-                    if (verbose) {
-                        std::cout << "[" << msg_count << "] MODIFY_ORDER: "
-                                  << "oid=" << parser.modify_order_msg.order_id
-                                  << " side=" << side_to_string(parser.modify_order_msg.side)
-                                  << " qty=" << parser.modify_order_msg.quantity
-                                  << " price=" << parser.modify_order_msg.price
-                                  << std::endl;
-                    }
-                    // Find which book has this order
-                    for (auto& pair : books) {
-                        if (pair.second->orderIdToOrderMap.find(parser.modify_order_msg.order_id) != 
-                            pair.second->orderIdToOrderMap.end()) {
-                            result = pair.second->handleModifyOrder(parser.modify_order_msg);
-                            break;
-                        }
-                    }
-                    break;
-
-                case MSG_TYPE::TRADE:
-                    if (verbose) {
-                        std::cout << "[" << msg_count << "] TRADE: "
-                                  << "oid=" << parser.trade_msg.order_id
-                                  << " qty=" << parser.trade_msg.quantity
-                                  << " price=" << parser.trade_msg.price
-                                  << std::endl;
-                    }
-                    // Find which book has this order
-                    for (auto& pair : books) {
-                        if (pair.second->orderIdToOrderMap.find(parser.trade_msg.order_id) != 
-                            pair.second->orderIdToOrderMap.end()) {
-                            result = pair.second->handleTrade(parser.trade_msg);
-                            break;
-                        }
-                    }
-                    break;
-
-                case MSG_TYPE::HEARTBEAT:
-                    if (verbose) {
-                        std::cout << "[" << msg_count << "] HEARTBEAT" << std::endl;
-                    }
-                    break;
-
-                case MSG_TYPE::TRADE_SUMMARY:
-                    if (verbose) {
-                        std::cout << "[" << msg_count << "] TRADE_SUMMARY: "
-                                  << "sym=" << parser.trade_summary_msg.symbol
-                                  << " side=" << side_to_string(parser.trade_summary_msg.aggressor_side)
-                                  << " qty=" << parser.trade_summary_msg.total_quantity
-                                  << " price=" << parser.trade_summary_msg.last_price
-                                  << std::endl;
-                    }
-                    break;
-
-                case MSG_TYPE::SNAPSHOT_INFO:
-                    if (verbose) {
-                        std::cout << "[" << msg_count << "] SNAPSHOT_INFO: "
-                                  << "sym=" << parser.snapshot_info_msg.symbol
-                                  << " bids=" << parser.snapshot_info_msg.bid_count
-                                  << " asks=" << parser.snapshot_info_msg.ask_count
-                                  << " last_seq=" << parser.snapshot_info_msg.last_md_seq_num
-                                  << std::endl;
-                    }
-                    break;
-
-                default:
-                    if (verbose) {
-                        std::cerr << "[" << msg_count << "] Unknown msg_type: " 
-                                  << static_cast<int>(parser.get_msg_type()) << std::endl;
-                    }
-                    break;
+            if (verbose && messages.size() > 1) {
+                std::cout << "  -> Contains " << messages.size() << " messages" << std::endl;
             }
 
-            // Print errors (always)
-            if (result != 0) {
-                std::cerr << "[" << msg_count << "] Error: " << result << std::endl;
+            // Process each message
+            for (const auto& packet : messages) {
+                msg_count++;
+                last_seq_num = packet.seq_num;
+
+                int result = process_message(packet, books, msg_count, verbose);
+
+                if (result != 0) {
+                    std::cerr << "[" << msg_count << "] Error: " << result << std::endl;
+                }
             }
 
             // Print books
