@@ -76,7 +76,7 @@ void process_message(const ParsedPacket& packet, std::unordered_map<uint32_t, Or
 
             // Check if message exists in an order book before processing
             OrderBook *checkBook = find_book_by_order(books, msg.order_id);
-            if (!checkBook) {
+            if (checkBook) {
                 break;
             }
 
@@ -188,7 +188,7 @@ int main(int argc, char* argv[]) {
 
         // Determine which buffer to use based on socket
         if (which_socket == live_socket) {
-            std::cout << "Received live packet (" << bytes << " bytes)" << std::endl;
+            // std::cout << "Received live packet (" << bytes << " bytes)" << std::endl;
             packet_count++;
 
             auto messages = parser.parse_packet(buf_live, static_cast<std::size_t>(bytes));
@@ -204,7 +204,7 @@ int main(int argc, char* argv[]) {
         } else if (which_socket == snap_socket) {
             // Copy to snapshot buffer
             memcpy(buf_snap, buf_live, bytes);
-            std::cout << "Received snapshot packet (" << bytes << " bytes)" << std::endl;
+            // std::cout << "Received snapshot packet (" << bytes << " bytes)" << std::endl;
             
             packet_count_snap++;
 
