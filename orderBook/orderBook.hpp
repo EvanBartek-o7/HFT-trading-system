@@ -9,8 +9,9 @@
 #include <cstdint>
 #include <cstdio>
 
-#include "../classes/plo.hpp"
-#include "../classes/dgram.hpp"
+#include "plo.hpp"
+#include "dgram.hpp"
+#include "types.hpp"
 
 // Error codes
 constexpr int OB_SUCCESS = 0;
@@ -21,11 +22,12 @@ constexpr int OB_ERR_INVALID_SIDE = -2;
 constexpr int OB_ERR_DUPLICATE_ORDER = -3;
 
 struct Order {
-    uint64_t order_id;
-    uint32_t symbol;
-    int32_t  price;
-    uint32_t quantity;
+    OrderId  order_id;
+    Symbol   symbol;
+    Price    price;
+    Quantity quantity;
     bool     is_bid;
+    bool     is_deleted = false;
 };
 
 class OrderBook {
@@ -44,8 +46,8 @@ public:
 
     std::priority_queue<PriceLevel*, std::vector<PriceLevel*>, BidComparator> maxBidHeap;
     std::priority_queue<PriceLevel*, std::vector<PriceLevel*>, AskComparator> minAskHeap;
-    std::unordered_map<uint64_t, Order> orderIdToOrderMap;
-    std::unordered_map<int32_t, PriceLevel*> priceToPLOMap;
+    std::unordered_map<OrderId, Order> orderIdToOrderMap;
+    std::unordered_map<Price, PriceLevel*> priceToPLOMap;
 
     OrderBook();
     ~OrderBook();
@@ -65,7 +67,7 @@ public:
 private:
     void cleanBidHeap();
     void cleanAskHeap();
-    void removePriceLevel(int32_t price);
+    void removePriceLevel(Price price);
 };
 
 #endif // ORDERBOOK_HPP

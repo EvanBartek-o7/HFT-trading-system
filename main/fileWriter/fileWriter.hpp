@@ -2,6 +2,7 @@
 #include <cstdint>
 #include <fstream>
 #include <string>
+#include "types.hpp"
 
 // =====================
 // On-disk format
@@ -16,13 +17,13 @@ struct FileWriterHeader {
 };
 
 struct FileWriterRecord {
-    uint32_t symbol;
+    Symbol   symbol;
     uint32_t seq_num;
 
-    int32_t  bid_price;
-    uint32_t bid_qty;
-    int32_t  ask_price;
-    uint32_t ask_qty;
+    Price    bid_price;
+    Quantity bid_qty;
+    Price    ask_price;
+    Quantity ask_qty;
 
     uint32_t cumulative_volume;
 };
@@ -33,11 +34,11 @@ struct FileWriterRecord {
 
 struct TradeRecord {
     uint32_t seq_num;
-    uint64_t order_id;
-    uint32_t symbol;
+    OrderId  order_id;
+    Symbol   symbol;
     char     aggressor_side;  // 'B' for buy, 'S' for sell
-    uint32_t trade_qty;
-    int32_t  trade_price;
+    Quantity trade_qty;
+    Price    trade_price;
     uint64_t timestamp;
 };
 

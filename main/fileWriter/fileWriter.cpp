@@ -23,12 +23,12 @@ FileWriter::FileWriter(const std::string& path) {
 
 void FileWriter::write(const FileWriterRecord& rec) {
     // Write a line in CSV format
-    out_ << rec.symbol << ','
+    out_ << rec.symbol.raw() << ','
          << rec.seq_num << ','
-         << std::fixed << std::setprecision(2) << rec.bid_price << ','
-         << rec.bid_qty << ','
-         << std::fixed << std::setprecision(2) << rec.ask_price << ','
-         << rec.ask_qty << ','
+         << std::fixed << std::setprecision(2) << rec.bid_price.raw() << ','
+         << rec.bid_qty.raw() << ','
+         << std::fixed << std::setprecision(2) << rec.ask_price.raw() << ','
+         << rec.ask_qty.raw()
          << '\n';
 }
 
@@ -52,10 +52,10 @@ TradeWriter::TradeWriter(const std::string& path) {
 
 void TradeWriter::write(const TradeRecord& rec) {
     out_ << rec.seq_num << ','
-         << rec.order_id << ','
-         << rec.symbol << ','
+         << rec.order_id.raw() << ','
+         << rec.symbol.raw() << ','
          << rec.aggressor_side << ','
-         << rec.trade_qty << ','
-         << std::fixed << std::setprecision(2) << rec.trade_price << ','
+         << rec.trade_qty.raw() << ','
+         << std::fixed << std::setprecision(2) << rec.trade_price.raw() << ','
          << rec.timestamp << '\n';
 }

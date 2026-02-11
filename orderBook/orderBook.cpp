@@ -20,24 +20,26 @@ void OrderBook::clear() {
 }
 
 int OrderBook::handleNewOrder(const new_order& msg) {
-    uint64_t order_id = msg.order_id;
-    uint32_t symbol = msg.symbol;
-    int32_t price = msg.price;
-    uint32_t quantity = msg.quantity;
+    // Convert from wire format to strong types
+    OrderId order_id(msg.order_id);
+    Symbol symbol(msg.symbol);
+    Price price(msg.price);
+    Quantity quantity(msg.quantity);
     SIDE side = msg.side;
 
     // Validate side
     if (side != SIDE::BUY && side != SIDE::SELL) {
         std::cerr << "ERROR: Invalid side value " << static_cast<int>(side) 
-                  << " for NEW_ORDER (order_id=" << order_id << ")" << std::endl;
+                  << " for NEW_ORDER (order_id=" << order_id.raw() << ")" << std::endl;
         return OB_ERR_INVALID_SIDE;
     }
 
     bool is_bid = (side == SIDE::BUY);
 
-    // Check if order already exists
-    if (orderIdToOrderMap.find(order_id) != orderIdToOrderMap.end()) {
-        std::cerr << "ERROR: Duplicate order_id " << order_id << std::endl;
+    // Check if order already exists (active OR deleted)
+    auto existingIt = orderIdToOrderMap.find(order_id);
+    if (existingIt != orderIdToOrderMap.end()) {
+        std::cerr << "ERROR: Duplicate order_id " << order_id.raw() << std::endl;
         return OB_ERR_DUPLICATE_ORDER;
     }
 
@@ -57,34 +59,39 @@ int OrderBook::handleNewOrder(const new_order& msg) {
         if (result != 0) return result;
     }
 
-    orderIdToOrderMap[order_id] = {order_id, symbol, price, quantity, is_bid};
+    orderIdToOrderMap[order_id] = Order{order_id, symbol, price, quantity, is_bid, false};
 
     return OB_SUCCESS;
 }
 
 int OrderBook::handleDeleteOrder(const delete_order& msg) {
-    uint64_t order_id = msg.order_id;
+    OrderId order_id(msg.order_id);
 
     auto orderIt = orderIdToOrderMap.find(order_id);
     if (orderIt == orderIdToOrderMap.end()) {
-        std::cerr << "ERROR: DELETE_ORDER for unknown order_id " << order_id << std::endl;
+        std::cerr << "ERROR: DELETE_ORDER for unknown order_id " << order_id.raw() << std::endl;
         return OB_ERR_ORDER_NOT_FOUND;
     }
 
     Order& order = orderIt->second;
-    int32_t price = order.price;
-    uint32_t quantity = order.quantity;
+    
+    if (order.is_deleted) {
+        return OB_ERR_ORDER_NOT_FOUND;
+    }
+
+    Price price = order.price;
+    Quantity quantity = order.quantity;
 
     auto ploIt = priceToPLOMap.find(price);
     if (ploIt == priceToPLOMap.end()) {
-        std::cerr << "ERROR: Price level not found for price " << price << std::endl;
+        std::cerr << "ERROR: Price level not found for price " << price.raw() << std::endl;
         return OB_ERR_PRICE_LEVEL_NOT_FOUND;
     }
 
     int result = ploIt->second->DEL(order_id, quantity);
     if (result != 0) return result;
 
-    orderIdToOrderMap.erase(orderIt);
+    order.is_deleted = true;
 
     if (ploIt->second->is_empty()) {
         removePriceLevel(price);
@@ -94,22 +101,27 @@ int OrderBook::handleDeleteOrder(const delete_order& msg) {
 }
 
 int OrderBook::handleModifyOrder(const modify_order& msg) {
-    uint64_t order_id = msg.order_id;
-    uint32_t new_quantity = msg.quantity;
+    OrderId order_id(msg.order_id);
+    Quantity new_quantity(msg.quantity);
 
     auto orderIt = orderIdToOrderMap.find(order_id);
     if (orderIt == orderIdToOrderMap.end()) {
-        std::cerr << "ERROR: MODIFY_ORDER for unknown order_id " << order_id << std::endl;
+        std::cerr << "ERROR: MODIFY_ORDER for unknown order_id " << order_id.raw() << std::endl;
         return OB_ERR_ORDER_NOT_FOUND;
     }
 
     Order& order = orderIt->second;
-    int32_t price = order.price;
-    int32_t delta_qty = static_cast<int32_t>(new_quantity) - static_cast<int32_t>(order.quantity);
+    
+    if (order.is_deleted) {
+        return OB_ERR_ORDER_NOT_FOUND;
+    }
+
+    Price price = order.price;
+    int32_t delta_qty = static_cast<int32_t>(new_quantity.raw()) - static_cast<int32_t>(order.quantity.raw());
 
     auto ploIt = priceToPLOMap.find(price);
     if (ploIt == priceToPLOMap.end()) {
-        std::cerr << "ERROR: Price level not found for price " << price << std::endl;
+        std::cerr << "ERROR: Price level not found for price " << price.raw() << std::endl;
         return OB_ERR_PRICE_LEVEL_NOT_FOUND;
     }
 
@@ -122,21 +134,26 @@ int OrderBook::handleModifyOrder(const modify_order& msg) {
 }
 
 int OrderBook::handleTrade(const trade& msg) {
-    uint64_t order_id = msg.order_id;
-    uint32_t trade_qty = msg.quantity;
+    OrderId order_id(msg.order_id);
+    Quantity trade_qty(msg.quantity);
 
     auto orderIt = orderIdToOrderMap.find(order_id);
     if (orderIt == orderIdToOrderMap.end()) {
-        std::cerr << "ERROR: TRADE for unknown order_id " << order_id << std::endl;
+        std::cerr << "ERROR: TRADE for unknown order_id " << order_id.raw() << std::endl;
         return OB_ERR_ORDER_NOT_FOUND;
     }
 
     Order& order = orderIt->second;
-    int32_t price = order.price;
+    
+    if (order.is_deleted) {
+        return OB_ERR_ORDER_NOT_FOUND;
+    }
+
+    Price price = order.price;
 
     auto ploIt = priceToPLOMap.find(price);
     if (ploIt == priceToPLOMap.end()) {
-        std::cerr << "ERROR: Price level not found for price " << price << std::endl;
+        std::cerr << "ERROR: Price level not found for price " << price.raw() << std::endl;
         return OB_ERR_PRICE_LEVEL_NOT_FOUND;
     }
 
@@ -146,7 +163,7 @@ int OrderBook::handleTrade(const trade& msg) {
     if (result != 0) return result;
 
     if (filled) {
-        orderIdToOrderMap.erase(orderIt);
+        order.is_deleted = true;
 
         if (ploIt->second->is_empty()) {
             removePriceLevel(price);
@@ -158,7 +175,7 @@ int OrderBook::handleTrade(const trade& msg) {
     return OB_SUCCESS;
 }
 
-void OrderBook::removePriceLevel(int32_t price) {
+void OrderBook::removePriceLevel(Price price) {
     auto it = priceToPLOMap.find(price);
     if (it != priceToPLOMap.end()) {
         delete it->second;
@@ -210,7 +227,7 @@ int32_t OrderBook::getSpread() {
         return -1;
     }
     
-    return bestAsk->price - bestBid->price;
+    return (bestAsk->price - bestBid->price).raw();
 }
 
 void OrderBook::printBook() const {
@@ -240,13 +257,13 @@ void OrderBook::printBook() const {
     std::cout << "  Price    | Qty    | Orders" << std::endl;
     std::cout << "  ---------+--------+-------" << std::endl;
     for (const auto& plo : asks) {
-        std::printf("  %8d | %6u | %u\n", plo->price, plo->total_qty, plo->num_orders);
+        std::printf("  %8d | %6u | %u\n", plo->price.raw(), plo->total_qty.raw(), plo->num_orders);
     }
     
     std::cout << "  ========= SPREAD =========" << std::endl;
     
     for (const auto& plo : bids) {
-        std::printf("  %8d | %6u | %u\n", plo->price, plo->total_qty, plo->num_orders);
+        std::printf("  %8d | %6u | %u\n", plo->price.raw(), plo->total_qty.raw(), plo->num_orders);
     }
     std::cout << "  ---------+--------+-------" << std::endl;
     std::cout << "      BIDS" << std::endl;

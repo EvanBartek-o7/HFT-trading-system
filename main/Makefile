@@ -12,7 +12,7 @@ BUILD_DIR := build
 LIVE_MCAST_IP := 239.0.0.1
 LIVE_MCAST_PORT := 12345
 SNAPSHOT_MCAST_IP := 239.0.0.2
-SNAPSHOT_MCAST_PORT := 12346
+SNAPSHOT_MCAST_PORT := 12345
 LOCAL_INTERFACE := 192.168.13.12
 
 OBJS := \
@@ -35,7 +35,7 @@ $(BIN): $(OBJS) | $(BUILD_DIR)
 # --------------------
 # main
 # --------------------
-$(BUILD_DIR)/main.o: main.cpp main.hpp | $(BUILD_DIR)
+$(BUILD_DIR)/main.o: main.cpp main.hpp $(CLASSES_DIR)/types.hpp | $(BUILD_DIR)
 	$(CXX) $(CXXFLAGS) \
 		-I$(CLASSES_DIR) \
 		-I$(PARSER_DIR) \
@@ -47,14 +47,14 @@ $(BUILD_DIR)/main.o: main.cpp main.hpp | $(BUILD_DIR)
 # --------------------
 # order book
 # --------------------
-$(BUILD_DIR)/orderBook.o: $(ORDERBOOK_DIR)/orderBook.cpp $(ORDERBOOK_DIR)/orderBook.hpp | $(BUILD_DIR)
+$(BUILD_DIR)/orderBook.o: $(ORDERBOOK_DIR)/orderBook.cpp $(ORDERBOOK_DIR)/orderBook.hpp $(CLASSES_DIR)/types.hpp | $(BUILD_DIR)
 	$(CXX) $(CXXFLAGS) -I$(CLASSES_DIR) -I$(PARSER_DIR) -c -o $@ $(ORDERBOOK_DIR)/orderBook.cpp
 
 # --------------------
 # PLO
 # --------------------
-$(BUILD_DIR)/plo.o: $(CLASSES_DIR)/plo.cpp $(CLASSES_DIR)/plo.hpp | $(BUILD_DIR)
-	$(CXX) $(CXXFLAGS) -c -o $@ $(CLASSES_DIR)/plo.cpp
+$(BUILD_DIR)/plo.o: $(CLASSES_DIR)/plo.cpp $(CLASSES_DIR)/plo.hpp $(CLASSES_DIR)/types.hpp | $(BUILD_DIR)
+	$(CXX) $(CXXFLAGS) -I$(CLASSES_DIR) -c -o $@ $(CLASSES_DIR)/plo.cpp
 
 # --------------------
 # multicast parser
@@ -71,8 +71,8 @@ $(BUILD_DIR)/network.o: $(NETWORK_DIR)/network.cpp $(NETWORK_DIR)/network.hpp | 
 # --------------------
 # file writer
 # --------------------
-$(BUILD_DIR)/fileWriter.o: $(FILEWRITER_DIR)/fileWriter.cpp $(FILEWRITER_DIR)/fileWriter.hpp | $(BUILD_DIR)
-	$(CXX) $(CXXFLAGS) -I$(FILEWRITER_DIR) -c -o $@ $(FILEWRITER_DIR)/fileWriter.cpp
+$(BUILD_DIR)/fileWriter.o: $(FILEWRITER_DIR)/fileWriter.cpp $(FILEWRITER_DIR)/fileWriter.hpp $(CLASSES_DIR)/types.hpp | $(BUILD_DIR)
+	$(CXX) $(CXXFLAGS) -I$(CLASSES_DIR) -I$(FILEWRITER_DIR) -c -o $@ $(FILEWRITER_DIR)/fileWriter.cpp
 
 # --------------------
 # build dir
