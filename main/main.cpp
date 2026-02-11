@@ -265,31 +265,6 @@ int main(int argc, char* argv[]) {
     int snap_socket = network.getSocket(1);   // Second socket added (snapshot)
 
 
-    // Add this at the start of main(), before the loop:
-std::cout << "=== STRUCT LAYOUT VERIFICATION ===" << std::endl;
-std::cout << "sizeof(md_header): " << sizeof(md_header) << std::endl;
-std::cout << "sizeof(new_order): " << sizeof(new_order) << std::endl;
-std::cout << std::endl;
-
-std::cout << "md_header offsets:" << std::endl;
-std::cout << "  magic_number: " << offsetof(md_header, magic_number) << std::endl;
-std::cout << "  length:       " << offsetof(md_header, length) << std::endl;
-std::cout << "  seq_num:      " << offsetof(md_header, seq_num) << std::endl;
-std::cout << "  timestamp:    " << offsetof(md_header, timestamp) << std::endl;
-std::cout << "  msg_type:     " << offsetof(md_header, msg_type) << std::endl;
-std::cout << std::endl;
-
-std::cout << "new_order offsets:" << std::endl;
-std::cout << "  header:   " << offsetof(new_order, header) << std::endl;
-std::cout << "  order_id: " << offsetof(new_order, order_id) << std::endl;
-std::cout << "  symbol:   " << offsetof(new_order, symbol) << std::endl;
-std::cout << "  side:     " << offsetof(new_order, side) << std::endl;
-std::cout << "  quantity: " << offsetof(new_order, quantity) << std::endl;
-std::cout << "  price:    " << offsetof(new_order, price) << std::endl;
-std::cout << "  flags:    " << offsetof(new_order, flags) << std::endl;
-std::cout << "==================================" << std::endl;
-
-
     while (g_running) {
         int which_socket = -1;
         
@@ -317,7 +292,7 @@ std::cout << "==================================" << std::endl;
                 process_message(packet, books, &file_writer, &trade_writer);
             }
 
-            // print_all_books(books, msg_count, packet_count, last_seq);
+            print_all_books(books, msg_count, packet_count, last_seq);
             
         } else if (which_socket == snap_socket) {
             // Copy to snapshot buffer
@@ -349,7 +324,7 @@ std::cout << "==================================" << std::endl;
                 process_message(packet, books, &file_writer, &trade_writer);
             }
 
-            // print_all_books(books, msg_count, packet_count, last_seq);
+            print_all_books(books, msg_count, packet_count, last_seq);
         }
 
         // Periodic flush to ensure data is written to disk
