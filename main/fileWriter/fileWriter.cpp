@@ -17,7 +17,7 @@ FileWriter::FileWriter(const std::string& path) {
 
     // If the file is new, write a header
     if (!exists) {
-        out_ << "Symbol,SeqNum,BidPrice,BidQty,AskPrice,AskQty\n";
+        out_ << "Symbol,SeqNum,BidQty,BidPrice,AskQty,AskPrice\n";
     }
 }
 
@@ -25,10 +25,10 @@ void FileWriter::write(const FileWriterRecord& rec) {
     // Write a line in CSV format
     out_ << rec.symbol.raw() << ','
          << rec.seq_num << ','
-         << std::fixed << std::setprecision(2) << rec.bid_price.raw() << ','
          << rec.bid_qty.raw() << ','
+         << std::fixed << std::setprecision(2) << rec.bid_price.raw() << ','
+         << rec.ask_qty.raw() << ','
          << std::fixed << std::setprecision(2) << rec.ask_price.raw() << ','
-         << rec.ask_qty.raw()
          << '\n';
 }
 
