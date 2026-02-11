@@ -17,9 +17,15 @@ public:
     // Setup epoll after all multicast groups added
     bool setupEpoll();
 
-    // Poll for data, returns number of bytes read into buf, 0 if no data, -1 on error
-    ssize_t poll(char* buf, std::size_t max_len);
-
+    // New method that returns both bytes and socket fd
+    ssize_t poll(char* buf, std::size_t max_len, int& out_fd);
+    
+    int getSocket(size_t index) const {
+        if (index < sockets_.size()) {
+            return sockets_[index];
+        }
+        return -1;
+    }
     // Get number of multicast groups
     std::size_t groupCount() const { return sockets_.size(); }
 

@@ -6,6 +6,8 @@
 #include <cstddef>
 #include <vector>
 #include <variant>
+#include <cstring>
+#include <iostream>
 
 #include "../classes/dgram.hpp"
 
@@ -26,15 +28,16 @@ public:
     std::vector<ParsedPacket> parse_packet(const char* buffer, std::size_t length);
 
     // Parse entire snapshot packet, returns vector of parsed messages
-    std::vector<snapshot_info> parse_snapshot_packet(const char* buffer, std::size_t length);
+    std::vector<ParsedPacket> parse_snapshot_packet(const char* buffer, std::size_t length);
     
+    // For parsing snapshot info
+    bool _is_processing_snap = false;
+    snapshot_info curr_snap_info;
+    std::vector<ParsedPacket> snap_out;
 
 private:
     // Parse single message at offset, returns bytes consumed (0 on error)
     std::size_t parse_single_message(const char* buffer, std::size_t remaining, ParsedPacket& out);
-
-    // Parse snapshot message at offset, returns bytes consumed (0 on error)
-    std::size_t parse_snapshot_info(const char* buffer, std::size_t remaining, snapshot_info& out);
 };
 
 #endif // MCAST_PARSER_HPP
