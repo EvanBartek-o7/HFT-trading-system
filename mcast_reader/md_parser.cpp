@@ -4,32 +4,10 @@
 #include <iomanip>
 #include <cstring>
 
-/*
-    SNAPSHOT WIRE FORMAT (little-endian)
-
-    Header (23 bytes)
-    --------------------------------
-    uint64  magic        ("SNAPSHOT")
-    uint16  length
-    uint32  seq
-    uint64  timestamp
-    uint8   msg_type     (6 = SNAPSHOT)
-
-    Snapshot Body (16 bytes)
-    --------------------------------
-    uint32 symbol
-    uint32 bid_count
-    uint32 ask_count
-    uint32 last_md_seq
-*/
-
 static const uint64_t SNAPSHOT_MAGIC = 0x544f485350414e53ULL; // "SNAPSHOT"
 static const uint8_t  SNAPSHOT_TYPE  = 6;
 static const size_t   SNAPSHOT_SIZE  = 39;
 
-/* ---------------------------------------------------------- */
-/* -------------------- Helper Functions -------------------- */
-/* ---------------------------------------------------------- */
 
 std::vector<uint8_t> hex_to_bytes(const std::string& hex)
 {
@@ -57,10 +35,6 @@ uint64_t read_u64(const uint8_t* p)
     std::memcpy(&v, p, sizeof(v));
     return v;
 }
-
-/* ---------------------------------------------------------- */
-/* -------------------- Snapshot Parser --------------------- */
-/* ---------------------------------------------------------- */
 
 std::string parse_snapshot_hex(const std::string& hex)
 {
