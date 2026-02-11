@@ -9,11 +9,11 @@
 #include <filesystem>   
 #include <string>      
 
-
 #include "orderBook.hpp"
 #include "mcast_parser.hpp"
 #include "network.hpp"
 #include "fileWriter.hpp"
+#include "types.hpp"
 
 // ============================================================================
 // Globals
@@ -34,7 +34,7 @@ void print_usage(const char* program_name) {
               << " (<mcast_addr> <mcast_port>)+ <local_ip>\n";
 }
 
-void print_all_books(const std::unordered_map<uint32_t, OrderBook*>& books,
+void print_all_books(const std::unordered_map<Symbol, OrderBook*>& books,
                      uint64_t msg_count,
                      uint64_t packet_count,
                      uint32_t seq_num) {
@@ -46,7 +46,7 @@ void print_all_books(const std::unordered_map<uint32_t, OrderBook*>& books,
     std::cout << std::string(60, '=') << "\n";
 
     for (const auto& pair : books) {
-        std::cout << "\n>>> SYMBOL: " << pair.first << " <<<\n";
+        std::cout << "\n>>> SYMBOL: " << pair.first.raw() << " <<<\n";
         pair.second->printBook();
     }
 }
@@ -55,8 +55,8 @@ void print_all_books(const std::unordered_map<uint32_t, OrderBook*>& books,
 // Book helpers
 // ============================================================================
 
-OrderBook* get_or_create_book(std::unordered_map<uint32_t, OrderBook*>& books,
-                             uint32_t symbol) {
+OrderBook* get_or_create_book(std::unordered_map<Symbol, OrderBook*>& books,
+                             Symbol symbol) {
     auto it = books.find(symbol);
     if (it == books.end()) {
         books[symbol] = new OrderBook();
@@ -65,8 +65,8 @@ OrderBook* get_or_create_book(std::unordered_map<uint32_t, OrderBook*>& books,
     return it->second;
 }
 
-OrderBook* find_book_by_order(std::unordered_map<uint32_t, OrderBook*>& books,
-                             uint64_t order_id) {
+OrderBook* find_book_by_order(std::unordered_map<Symbol, OrderBook*>& books,
+                             OrderId order_id) {
     for (auto& pair : books) {
         if (pair.second->orderIdToOrderMap.count(order_id)) {
             return pair.second;
@@ -75,7 +75,7 @@ OrderBook* find_book_by_order(std::unordered_map<uint32_t, OrderBook*>& books,
     return nullptr;
 }
 
-void cleanup_books(std::unordered_map<uint32_t, OrderBook*>& books) {
+void cleanup_books(std::unordered_map<Symbol, OrderBook*>& books) {
     for (auto& pair : books) {
         delete pair.second;
     }
@@ -87,70 +87,76 @@ void cleanup_books(std::unordered_map<uint32_t, OrderBook*>& books) {
 // ============================================================================
 
 void process_message(const ParsedPacket& packet,
-                     std::unordered_map<uint32_t, OrderBook*>& books,
+                     std::unordered_map<Symbol, OrderBook*>& books,
                      FileWriter* file_writer,
                      TradeWriter* trade_writer) {
     uint32_t seq_num = packet.seq_num;
-    uint32_t symbol = 0;
+    Symbol symbol;
     OrderBook* book = nullptr;
 
     switch (packet.msg_type) {
         case MSG_TYPE::NEW_ORDER: {
             const auto& msg = std::get<new_order>(packet.message);
+            OrderId order_id(msg.order_id);
+            Symbol msg_symbol(msg.symbol);
 
             // Check if message exists in an order book before processing
-            OrderBook *checkBook = find_book_by_order(books, msg.order_id);
+            OrderBook* checkBook = find_book_by_order(books, order_id);
             if (checkBook) {
                 break;
             }
 
-            book = get_or_create_book(books, msg.symbol);
+            book = get_or_create_book(books, msg_symbol);
             book->handleNewOrder(msg);
-            symbol = msg.symbol;  // Set symbol so file writing works
+            symbol = msg_symbol;
             break;
         }
         case MSG_TYPE::DELETE_ORDER: {
             const auto& msg = std::get<delete_order>(packet.message);
-            book = find_book_by_order(books, msg.order_id);
+            OrderId order_id(msg.order_id);
+            
+            book = find_book_by_order(books, order_id);
             if (book) {
-                symbol = book->orderIdToOrderMap[msg.order_id].symbol;
+                symbol = book->orderIdToOrderMap[order_id].symbol;
                 book->handleDeleteOrder(msg);
             }
             break;
         }
         case MSG_TYPE::MODIFY_ORDER: {
             const auto& msg = std::get<modify_order>(packet.message);
-            book = find_book_by_order(books, msg.order_id);
+            OrderId order_id(msg.order_id);
+            
+            book = find_book_by_order(books, order_id);
             if (book) {
-                symbol = book->orderIdToOrderMap[msg.order_id].symbol;
+                symbol = book->orderIdToOrderMap[order_id].symbol;
                 book->handleModifyOrder(msg);
             }
             break;
         }
         case MSG_TYPE::TRADE: {
             const auto& msg = std::get<trade>(packet.message);
-            book = find_book_by_order(books, msg.order_id);
+            OrderId order_id(msg.order_id);
+            
+            book = find_book_by_order(books, order_id);
             if (book) {
-                symbol = book->orderIdToOrderMap[msg.order_id].symbol;
+                symbol = book->orderIdToOrderMap[order_id].symbol;
                 
                 // Determine aggressor side from the resting order
-                // If resting order is a buy, aggressor is a sell (and vice versa)
-                char aggressor_side = 'U';  // Unknown by default
-                auto order_it = book->orderIdToOrderMap.find(msg.order_id);
+                char aggressor_side = 'U';
+                auto order_it = book->orderIdToOrderMap.find(order_id);
                 if (order_it != book->orderIdToOrderMap.end()) {
-                    // Resting order side: if it's a bid (buy), aggressor sold into it
                     aggressor_side = order_it->second.is_bid ? 'S' : 'B';
                 }
                 
-                // Write trade record before processing (in case order gets removed)
+                // Write trade record before processing
                 if (trade_writer) {
                     TradeRecord trade_rec;
                     trade_rec.seq_num        = seq_num;
-                    trade_rec.order_id       = msg.order_id;
+                    trade_rec.order_id       = order_id;
                     trade_rec.symbol         = symbol;
                     trade_rec.aggressor_side = aggressor_side;
-                    trade_rec.trade_qty      = msg.quantity;
-                    trade_rec.trade_price    = msg.price;
+                    trade_rec.trade_qty      = Quantity(msg.quantity);
+                    trade_rec.trade_price    = Price(msg.price);
                     trade_rec.timestamp      = msg.header.timestamp;
                     
                     trade_writer->write(trade_rec);
@@ -165,7 +171,7 @@ void process_message(const ParsedPacket& packet,
     }
 
     // Always write snapshot to file
-    if (file_writer && book && symbol != 0) {
+    if (file_writer && book && symbol.raw() != 0) {
         FileWriterRecord rec;
         rec.symbol  = symbol;
         rec.seq_num = seq_num;
@@ -173,12 +179,11 @@ void process_message(const ParsedPacket& packet,
         PriceLevel* bid = book->getBestBid();
         PriceLevel* ask = book->getBestAsk();
 
-        rec.bid_price = bid ? bid->price : 0;
-        rec.bid_qty   = bid ? bid->total_qty : 0;
-        rec.ask_price = ask ? ask->price : 0;
-        rec.ask_qty   = ask ? ask->total_qty : 0;
+        rec.bid_price = bid ? bid->price : Price(0);
+        rec.bid_qty   = bid ? bid->total_qty : Quantity(0);
+        rec.ask_price = ask ? ask->price : Price(0);
+        rec.ask_qty   = ask ? ask->total_qty : Quantity(0);
 
-        // No QueryEngine, cumulative volume set to 0
         rec.cumulative_volume = 0;
 
         file_writer->write(rec);
@@ -200,9 +205,6 @@ int main(int argc, char* argv[]) {
 
     NetworkManager network;
 
-    //./$(BIN) $(LIVE_MCAST_IP) $(LIVE_MCAST_PORT) $(SNAPSHOT_MCAST_IP) $(SNAPSHOT_MCAST_PORT) $(LOCAL_INTERFACE)
-
-    // Assuming argc should be at least 6: program_name, live_ip, live_port, snapshot_ip, snapshot_port, local_interface
     if (argc < 6) {
         std::cerr << "Usage: " << argv[0] << " <LIVE_MCAST_IP> <LIVE_MCAST_PORT> <SNAPSHOT_MCAST_IP> <SNAPSHOT_MCAST_PORT> <LOCAL_INTERFACE>" << std::endl;
         return 1;
@@ -229,7 +231,7 @@ int main(int argc, char* argv[]) {
 
     std::cout << "Listening on " << network.groupCount() << " group(s)...\n" << std::endl;
 
-    std::unordered_map<uint32_t, OrderBook*> books;
+    std::unordered_map<Symbol, OrderBook*> books;
     mcast_parser parser("", 0);
 
     // Setup snapshot file
@@ -262,6 +264,32 @@ int main(int argc, char* argv[]) {
     int live_socket = network.getSocket(0);   // First socket added (live)
     int snap_socket = network.getSocket(1);   // Second socket added (snapshot)
 
+
+    // Add this at the start of main(), before the loop:
+std::cout << "=== STRUCT LAYOUT VERIFICATION ===" << std::endl;
+std::cout << "sizeof(md_header): " << sizeof(md_header) << std::endl;
+std::cout << "sizeof(new_order): " << sizeof(new_order) << std::endl;
+std::cout << std::endl;
+
+std::cout << "md_header offsets:" << std::endl;
+std::cout << "  magic_number: " << offsetof(md_header, magic_number) << std::endl;
+std::cout << "  length:       " << offsetof(md_header, length) << std::endl;
+std::cout << "  seq_num:      " << offsetof(md_header, seq_num) << std::endl;
+std::cout << "  timestamp:    " << offsetof(md_header, timestamp) << std::endl;
+std::cout << "  msg_type:     " << offsetof(md_header, msg_type) << std::endl;
+std::cout << std::endl;
+
+std::cout << "new_order offsets:" << std::endl;
+std::cout << "  header:   " << offsetof(new_order, header) << std::endl;
+std::cout << "  order_id: " << offsetof(new_order, order_id) << std::endl;
+std::cout << "  symbol:   " << offsetof(new_order, symbol) << std::endl;
+std::cout << "  side:     " << offsetof(new_order, side) << std::endl;
+std::cout << "  quantity: " << offsetof(new_order, quantity) << std::endl;
+std::cout << "  price:    " << offsetof(new_order, price) << std::endl;
+std::cout << "  flags:    " << offsetof(new_order, flags) << std::endl;
+std::cout << "==================================" << std::endl;
+
+
     while (g_running) {
         int which_socket = -1;
         
@@ -289,7 +317,7 @@ int main(int argc, char* argv[]) {
                 process_message(packet, books, &file_writer, &trade_writer);
             }
 
-            print_all_books(books, msg_count, packet_count, last_seq);
+            // print_all_books(books, msg_count, packet_count, last_seq);
             
         } else if (which_socket == snap_socket) {
             // Copy to snapshot buffer
@@ -321,7 +349,7 @@ int main(int argc, char* argv[]) {
                 process_message(packet, books, &file_writer, &trade_writer);
             }
 
-            print_all_books(books, msg_count, packet_count, last_seq);
+            // print_all_books(books, msg_count, packet_count, last_seq);
         }
 
         // Periodic flush to ensure data is written to disk
