@@ -12,6 +12,7 @@
 *.log
 *.temp
 *.tmp
+*.csv
 # Dependency directories
 target/
 build/
