@@ -1,87 +1,16 @@
 #pragma once
+#ifndef MD_PARSER_HPP
+#define MD_PARSER_HPP
+
+#include <vector>
+#include <string>
 #include <cstdint>
-#include <algorithm>
 
-static std::string go_irish = "GOIRISH!"; // 8 bytes
-static const uint64_t MAGIC_NUMBER = *reinterpret_cast<const
-uint64_t*>(go_irish.c_str());
-static std::string snapshot = "SNAPSHOT"; // 8 bytes
-static const uint64_t SNAPSHOT_MAGIC_NUMBER = *reinterpret_cast<const
-uint64_t*>(snapshot.c_str());
+std::vector<uint8_t> hex_to_bytes(const std::string& hex);
+uint32_t read_u32(const uint8_t* p);
+uint64_t read_u64(const uint8_t* p);
 
-enum class MSG_TYPE: uint8_t {
- HEARTBEAT = 0,
- NEW_ORDER = 1,
- DELETE_ORDER = 2,
- MODIFY_ORDER = 3,
- TRADE = 4,
- TRADE_SUMMARY = 5,
- SNAPSHOT_INFO = 6,
-};
+std::string parse_snapshot_hex(const std::string& hex);
 
-enum class SIDE: uint8_t {
- BUY = 1,
- SELL = 2,
-};
 
-struct md_header {
- uint64_t magic_number;
- uint16_t length;
- uint32_t seq_num;
- uint64_t timestamp;
- MSG_TYPE msg_type;
-} __attribute__((packed));
-
-struct new_order {
- md_header header;
- uint64_t order_id;
- uint32_t symbol;
- SIDE side;
- uint32_t quantity;
- int32_t price;
- uint8_t flags;
- } __attribute__((packed));
-
-struct delete_order {
- md_header header;
- uint64_t order_id;
-} __attribute__((packed));
-
-struct modify_order {
- md_header header;
- uint64_t order_id;
- SIDE side;
- uint32_t quantity;
- int32_t price;
-} __attribute__((packed));
-
-struct trade {
- md_header header;
- uint64_t order_id;
- uint32_t quantity;
- int32_t price;
-} __attribute__((packed));
-
-struct trade_summary {
- md_header header;
- uint32_t symbol;
- SIDE aggressor_side;
- uint32_t total_quantity;
- int32_t last_price;
-} __attribute__((packed));
-
-struct snapshot_info {
- md_header header;
- uint32_t symbol;
- uint32_t bid_count;
- uint32_t ask_count;
- uint32_t last_md_seq_num;
-} __attribute__((packed));
-
-static const uint16_t MAX_MSG_SIZE = std::max(sizeof(new_order),
-std::max(sizeof(delete_order), std::max(sizeof(modify_order), std::max(sizeof(trade),
-std::max(sizeof(trade_summary), sizeof(snapshot_info))))));
-
-//--functions
-bool validate_header(const char* buf, size_t len);
-void parse_md_packet(const char* buf, size_t len);
+#endif // MD_PARSER_HPP

@@ -1,19 +1,26 @@
 CXX = clang++
 CXXFLAGS = -std=c++17 -Wall -Wextra -Wpedantic -O2
-OBJS = mcast.o md_parser.o plo.o 
 
-mcast: $(OBJS)
-	$(CXX) $(CXXFLAGS) $(OBJS) -o mcast
+# Test executable
+TEST_OBJS = md_parse_test.o md_parser.o
 
-mcast.o: mcast.cpp md_parser.hpp
-	$(CXX) $(CXXFLAGS) -c mcast.cpp
+# Default target
+all: test
 
+# Build the test executable
+test: $(TEST_OBJS)
+	$(CXX) $(CXXFLAGS) $(TEST_OBJS) -o md_parser_test
+
+# Individual compilation rules
 md_parser.o: md_parser.cpp md_parser.hpp
-	$(CXX) $(CXXFLAGS) -c md_parser.cpp
+	$(CXX) $(CXXFLAGS) -c md_parser.cpp -o md_parser.o
 
-plo.o: plo.cpp 
-	$(CXX) $(CXXFLAGS) -c plo.cpp
+md_parse_test.o: md_parse_test.cpp md_parser.hpp
+	$(CXX) $(CXXFLAGS) -c md_parse_test.cpp -o md_parse_test.o
 
+# Clean
 clean:
-	rm -f mcast *.o
+	rm -f md_parser_test *.o
 
+# Phony targets
+.PHONY: all test clean

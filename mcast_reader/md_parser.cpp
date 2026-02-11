@@ -1,183 +1,111 @@
-#include <iostream>
 #include "md_parser.hpp"
 
-inline const char* side_to_str(SIDE s) {
-    return (s == SIDE::BUY) ? "BUY" : "SELL";
-}
+#include <sstream>
+#include <iomanip>
+#include <cstring>
 
-inline bool valid_magic(uint64_t m) {
-    return m == MAGIC_NUMBER || m == SNAPSHOT_MAGIC_NUMBER;
-}
+/*
+    SNAPSHOT WIRE FORMAT (little-endian)
 
-inline bool valid_msg_type(MSG_TYPE t) {
-    return static_cast<uint8_t>(t) <=
-           static_cast<uint8_t>(MSG_TYPE::SNAPSHOT_INFO);
-}
+    Header (23 bytes)
+    --------------------------------
+    uint64  magic        ("SNAPSHOT")
+    uint16  length
+    uint32  seq
+    uint64  timestamp
+    uint8   msg_type     (6 = SNAPSHOT)
 
-// ----- Validation -----
+    Snapshot Body (16 bytes)
+    --------------------------------
+    uint32 symbol
+    uint32 bid_count
+    uint32 ask_count
+    uint32 last_md_seq
+*/
 
-bool validate_header(const char* buf, size_t len) {
-    if (len < sizeof(md_header)){
-        std::cout <<"header error" << std::endl;
-        return false;
+static const uint64_t SNAPSHOT_MAGIC = 0x544f485350414e53ULL; // "SNAPSHOT"
+static const uint8_t  SNAPSHOT_TYPE  = 6;
+static const size_t   SNAPSHOT_SIZE  = 39;
+
+/* ---------------------------------------------------------- */
+/* -------------------- Helper Functions -------------------- */
+/* ---------------------------------------------------------- */
+
+std::vector<uint8_t> hex_to_bytes(const std::string& hex)
+{
+    std::vector<uint8_t> out;
+    std::stringstream ss(hex);
+    std::string byte;
+
+    while (std::getline(ss, byte, ':')) {
+        if (byte.empty()) continue;
+        out.push_back(static_cast<uint8_t>(std::stoul(byte, nullptr, 16)));
     }
-
-    const md_header* hdr =
-        reinterpret_cast<const md_header*>(buf);
-
-    if (hdr->magic_number != MAGIC_NUMBER){
-        std::cout <<"magic error" << std::endl;
-        return false;
-    }
-
-    if (hdr->length != len){
-        std::cout <<"header length error " << std::endl;
-        return false;
-    }
-
-    if (!valid_msg_type(hdr->msg_type))
-        return false;
-
-    return true;
+    return out;
 }
 
-// ----- Simple handlers -----
-
-static void handle_heartbeat(const md_header& h) {
-    std::cout << "[HEARTBEAT] seq=" << h.seq_num
-              << " ts=" << h.timestamp << "\n";
+uint32_t read_u32(const uint8_t* p)
+{
+    uint32_t v;
+    std::memcpy(&v, p, sizeof(v));
+    return v;
 }
 
-static void handle_new_order(const new_order& o) {
-    std::cout << "[NEW_ORDER] seq=" << o.header.seq_num
-              << " order_id=" << o.order_id
-              << " symbol=" << o.symbol
-              << " side=" << side_to_str(o.side)
-              << " qty=" << o.quantity
-              << " px=" << o.price
-              << " flags=" << unsigned(o.flags)
-              << "\n";
+uint64_t read_u64(const uint8_t* p)
+{
+    uint64_t v;
+    std::memcpy(&v, p, sizeof(v));
+    return v;
 }
 
-static void handle_delete_order(const delete_order& o) {
-    std::cout << "[DELETE_ORDER] seq=" << o.header.seq_num
-              << " order_id=" << o.order_id << "\n";
-}
+/* ---------------------------------------------------------- */
+/* -------------------- Snapshot Parser --------------------- */
+/* ---------------------------------------------------------- */
 
-static void handle_modify_order(const modify_order& o) {
-    std::cout << "[MODIFY_ORDER] seq=" << o.header.seq_num
-              << " order_id=" << o.order_id
-              << " side=" << side_to_str(o.side)
-              << " qty=" << o.quantity
-              << " px=" << o.price << "\n";
-}
+std::string parse_snapshot_hex(const std::string& hex)
+{
+    std::stringstream out;
+    auto bytes = hex_to_bytes(hex);
 
-static void handle_trade(const trade& t) {
-    std::cout << "[TRADE] seq=" << t.header.seq_num
-              << " order_id=" << t.order_id
-              << " qty=" << t.quantity
-              << " px=" << t.price << "\n";
-}
+    size_t off = 0;
+    int msg_num = 0;
 
-static void handle_trade_summary(const trade_summary& t) {
-    std::cout << "[TRADE_SUMMARY] seq=" << t.header.seq_num
-              << " symbol=" << t.symbol
-              << " aggressor=" << side_to_str(t.aggressor_side)
-              << " total_qty=" << t.total_quantity
-              << " last_px=" << t.last_price << "\n";
-}
+    while (off + SNAPSHOT_SIZE <= bytes.size())
+    {
+        const uint8_t* p = bytes.data() + off;
 
-static void handle_snapshot_info(const snapshot_info& s) {
-    std::cout << "[SNAPSHOT_INFO] seq=" << s.header.seq_num
-              << " symbol=" << s.symbol
-              << " bids=" << s.bid_count
-              << " asks=" << s.ask_count
-              << " last_md_seq=" << s.last_md_seq_num << "\n";
-}
+        uint64_t magic     = read_u64(p);
+        uint16_t length;
+        std::memcpy(&length, p + 8, 2);
+        uint32_t seq       = read_u32(p + 10);
+        uint64_t ts        = read_u64(p + 14);
+        uint8_t  msg_type  = *(p + 22);
 
-// ---main--
-void parse_md_packet(const char* buf, size_t len) {
-    // 1. Basic size check
-    if (len < sizeof(md_header)) {
-        return;
-    }
-
-    const md_header* hdr = reinterpret_cast<const md_header*>(buf);
-
-    // 2. Magic number check
-    if (!valid_magic(hdr->magic_number)) {
-        return;
-    }
-
-    // 3. Length check
-    if (hdr->length != len || hdr->length > MAX_MSG_SIZE) {
-        return;
-    }
-
-    // 4. Message type check
-    if (!valid_msg_type(hdr->msg_type)) {
-        return;
-    }
-
-    // 5. Dispatch by message type
-    switch (hdr->msg_type) {
-
-        case MSG_TYPE::HEARTBEAT:
-            // nothing beyond header
-            handle_heartbeat(*hdr);
-            break;
-
-        case MSG_TYPE::NEW_ORDER: {
-            if (len < sizeof(new_order)) return;
-            const new_order* msg =
-                reinterpret_cast<const new_order*>(buf);
-            handle_new_order(*msg);
-            break;
+        if (magic != SNAPSHOT_MAGIC || msg_type != SNAPSHOT_TYPE)
+        {
+            out << "[Invalid snapshot at offset " << off << "]\n";
+            off += 1;
+            continue;
         }
 
-        case MSG_TYPE::DELETE_ORDER: {
-            if (len < sizeof(delete_order)) return;
-            const delete_order* msg =
-                reinterpret_cast<const delete_order*>(buf);
-            handle_delete_order(*msg);
-            break;
-        }
+        uint32_t symbol     = read_u32(p + 23);
+        uint32_t bid_count  = read_u32(p + 27);
+        uint32_t ask_count  = read_u32(p + 31);
+        uint32_t last_seq   = read_u32(p + 35);
 
-        case MSG_TYPE::MODIFY_ORDER: {
-            if (len < sizeof(modify_order)) return;
-            const modify_order* msg =
-                reinterpret_cast<const modify_order*>(buf);
-            handle_modify_order(*msg);
-            break;
-        }
+        out << "----- SNAPSHOT MESSAGE " << (++msg_num) << " -----\n";
+        out << "Seq: " << seq << "\n";
+        out << "Timestamp: " << ts << "\n";
+        out << "Symbol: " << symbol << "\n";
+        out << "BidLevels: " << bid_count << "\n";
+        out << "AskLevels: " << ask_count << "\n";
+        out << "LastMDSeq: " << last_seq << "\n\n";
 
-        case MSG_TYPE::TRADE: {
-            if (len < sizeof(trade)) return;
-            const trade* msg =
-                reinterpret_cast<const trade*>(buf);
-            handle_trade(*msg);
-            break;
-        }
-
-        case MSG_TYPE::TRADE_SUMMARY: {
-            if (len < sizeof(trade_summary)) return;
-            const trade_summary* msg =
-                reinterpret_cast<const trade_summary*>(buf);
-            handle_trade_summary(*msg);
-            break;
-        }
-
-        case MSG_TYPE::SNAPSHOT_INFO: {
-            if (len < sizeof(snapshot_info)) return;
-            const snapshot_info* msg =
-                reinterpret_cast<const snapshot_info*>(buf);
-            handle_snapshot_info(*msg);
-            break;
-        }
-
-        default:
-            // unreachable if validated
-            break;
+        off += length;
     }
-}
 
+    if (msg_num == 0)
+        out << "No valid snapshot messages found\n";
+
+    return out.str();
+}
