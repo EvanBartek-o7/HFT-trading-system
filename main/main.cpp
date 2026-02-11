@@ -100,7 +100,7 @@ void process_message(const ParsedPacket& packet,
 
             // Check if message exists in an order book before processing
             OrderBook *checkBook = find_book_by_order(books, msg.order_id);
-            if (!checkBook) {
+            if (checkBook) {
                 break;
             }
 
@@ -230,7 +230,7 @@ int main(int argc, char* argv[]) {
     std::unordered_map<uint32_t, OrderBook*> books;
     mcast_parser parser("", 0);
 
-        // Setup snapshot file
+    // Setup snapshot file
     std::filesystem::path snapshot_path("./query/data/snapshots.csv");
     if (std::filesystem::exists(snapshot_path)) {
         std::filesystem::remove(snapshot_path); 
@@ -243,7 +243,6 @@ int main(int argc, char* argv[]) {
         std::filesystem::remove(trade_path);
     }
     TradeWriter trade_writer(trade_path.string());
-
 
     uint64_t msg_count = 0;
     uint64_t packet_count = 0;
@@ -261,7 +260,7 @@ int main(int argc, char* argv[]) {
     int live_socket = network.getSocket(0);   // First socket added (live)
     int snap_socket = network.getSocket(1);   // Second socket added (snapshot)
 
-    while (true) {
+    while (g_running) {
         int which_socket = -1;
         
         // Poll returns which socket has data
@@ -282,11 +281,11 @@ int main(int argc, char* argv[]) {
 
             auto messages = parser.parse_packet(buf_live, static_cast<std::size_t>(bytes));
 
-        for (const auto& packet : messages) {
-            msg_count++;
-            last_seq = packet.seq_num;
-            process_message(packet, books, &file_writer, &trade_writer);
-        }
+            for (const auto& packet : messages) {
+                msg_count++;
+                last_seq = packet.seq_num;
+                process_message(packet, books, &file_writer, &trade_writer);
+            }
 
             print_all_books(books, msg_count, packet_count, last_seq);
             
@@ -317,12 +316,12 @@ int main(int argc, char* argv[]) {
             for (const auto& packet : messages) {
                 msg_count++;
                 last_seq = packet.seq_num;
-                process_message(packet, books);
+                process_message(packet, books, &file_writer, &trade_writer);
             }
 
             print_all_books(books, msg_count, packet_count, last_seq);
         }
-    }
+
         // Periodic flush to ensure data is written to disk
         if (msg_count - last_flush_count >= FLUSH_INTERVAL) {
             file_writer.flush();
