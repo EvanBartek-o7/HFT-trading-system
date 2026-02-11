@@ -210,6 +210,131 @@ bool test_parse_heartbeat() {
 }
 
 // ============================================================================
+// Snapshot Tests
+// ============================================================================
+
+bool test_parse_single_snapshot_info() {
+    mcast_parser parser("239.0.0.1", 0);
+
+    // snapshot_info: header (23) + symbol (4) + bid_count (4) + ask_count (4) + last_md_seq_num (4) = 39 bytes
+    // Raw packet: 53:4e:41:50:53:48:4f:54:27:0:0:0:0:0:e1:d2:72:a0:f7:73:6:0:6:1:0:0:0:9:0:0:0:7:0:0:0:38:60:aa:a
+    const unsigned char raw_buffer[] = {
+        // Header (23 bytes) - magic is "SNAPSHOT" not "GOIRISH!"
+        0x53, 0x4e, 0x41, 0x50, 0x53, 0x48, 0x4f, 0x54,  // magic "SNAPSHOT"
+        0x27, 0x00,                                       // length = 39 (0x0027)
+        0x00, 0x00, 0x00, 0x00,                          // seq_num = 0
+        0xe1, 0xd2, 0x72, 0xa0, 0xf7, 0x73, 0x06, 0x00,  // timestamp
+        0x06,                                             // msg_type = 6 (SNAPSHOT_INFO)
+        // Body (16 bytes)
+        0x01, 0x00, 0x00, 0x00,                          // symbol = 1
+        0x09, 0x00, 0x00, 0x00,                          // bid_count = 9
+        0x07, 0x00, 0x00, 0x00,                          // ask_count = 7
+        0x38, 0x60, 0xaa, 0x0a                           // last_md_seq_num = 0x0aaa6038 = 178,610,232
+    };
+
+    auto snapshots = parser.parse_snapshot_packet(reinterpret_cast<const char*>(raw_buffer), sizeof(raw_buffer));
+
+    if (snapshots.size() != 1) {
+        std::cerr << "Expected 1 snapshot, got " << snapshots.size() << std::endl;
+        return false;
+    }
+    
+    const auto& snap = snapshots[0];
+    if (snap.header.msg_type != MSG_TYPE::SNAPSHOT_INFO) {
+        std::cerr << "Expected SNAPSHOT_INFO msg_type, got " << static_cast<int>(snap.header.msg_type) << std::endl;
+        return false;
+    }
+    if (snap.header.seq_num != 0) {
+        std::cerr << "Expected seq_num 0, got " << snap.header.seq_num << std::endl;
+        return false;
+    }
+    if (snap.symbol != 1) {
+        std::cerr << "Expected symbol 1, got " << snap.symbol << std::endl;
+        return false;
+    }
+    if (snap.bid_count != 9) {
+        std::cerr << "Expected bid_count 9, got " << snap.bid_count << std::endl;
+        return false;
+    }
+    if (snap.ask_count != 7) {
+        std::cerr << "Expected ask_count 7, got " << snap.ask_count << std::endl;
+        return false;
+    }
+    if (snap.last_md_seq_num != 178610232) {
+        std::cerr << "Expected last_md_seq_num 178610232, got " << snap.last_md_seq_num << std::endl;
+        return false;
+    }
+
+    return true;
+}
+
+bool test_parse_two_snapshots_in_one_packet() {
+    mcast_parser parser("239.0.0.1", 0);
+
+    // Full packet with both snapshots
+    // First:  53:4e:41:50:53:48:4f:54:27:0:0:0:0:0:e1:d2:72:a0:f7:73:6:0:6:1:0:0:0:9:0:0:0:7:0:0:0:38:60:aa:a
+    // Second: 53:4e:41:50:53:48:4f:54:2d:0:0:0:0:0:99:df:72:a0:f7:73:6:0:1:de:a6:6e:64:f7:73:6:0:1:0:0:0:1:62:0:0:0:b6:2b:0:0:0
+    const unsigned char raw_buffer[] = {
+        // First snapshot (39 bytes)
+        0x53, 0x4e, 0x41, 0x50, 0x53, 0x48, 0x4f, 0x54,  // "SNAPSHOT"
+        0x27, 0x00,                                       // length = 39
+        0x00, 0x00, 0x00, 0x00,                          // seq_num = 0
+        0xe1, 0xd2, 0x72, 0xa0, 0xf7, 0x73, 0x06, 0x00,  // timestamp
+        0x06,                                             // msg_type = SNAPSHOT_INFO
+        0x01, 0x00, 0x00, 0x00,                          // symbol = 1
+        0x09, 0x00, 0x00, 0x00,                          // bid_count = 9
+        0x07, 0x00, 0x00, 0x00,                          // ask_count = 7
+        0x38, 0x60, 0xaa, 0x0a,                          // last_md_seq_num = 178,610,232
+
+        // Second packet (45 bytes) - This is actually a NEW_ORDER message, not a snapshot!
+        // The msg_type is 0x01 (NEW_ORDER), not 0x06 (SNAPSHOT_INFO)
+        0x53, 0x4e, 0x41, 0x50, 0x53, 0x48, 0x4f, 0x54,  // "SNAPSHOT"
+        0x2d, 0x00,                                       // length = 45 (0x002d)
+        0x00, 0x00, 0x00, 0x00,                          // seq_num = 0
+        0x99, 0xdf, 0x72, 0xa0, 0xf7, 0x73, 0x06, 0x00,  // timestamp
+        0x01,                                             // msg_type = 1 (NEW_ORDER, not SNAPSHOT_INFO!)
+        0xde, 0xa6, 0x6e, 0x64, 0xf7, 0x73, 0x06, 0x00,  // order_id
+        0x01, 0x00, 0x00, 0x00,                          // symbol = 1
+        0x01, 0x00, 0x00, 0x00,                          // side (or padding)
+        0x62, 0x00, 0x00, 0x00,                          // quantity = 98
+        0xb6, 0x2b, 0x00, 0x00                           // price = 11,190
+    };
+
+    auto snapshots = parser.parse_snapshot_packet(reinterpret_cast<const char*>(raw_buffer), sizeof(raw_buffer));
+
+    // The parse_snapshot_packet should only successfully parse the first message
+    // because the second one has msg_type = 1 (NEW_ORDER), not 6 (SNAPSHOT_INFO)
+    if (snapshots.size() != 1) {
+        std::cerr << "Expected 1 snapshot (second message is NEW_ORDER), got " << snapshots.size() << std::endl;
+        return false;
+    }
+    
+    const auto& snap = snapshots[0];
+    if (snap.header.msg_type != MSG_TYPE::SNAPSHOT_INFO) {
+        std::cerr << "Expected SNAPSHOT_INFO, got " << static_cast<int>(snap.header.msg_type) << std::endl;
+        return false;
+    }
+    if (snap.symbol != 1) {
+        std::cerr << "Expected symbol 1, got " << snap.symbol << std::endl;
+        return false;
+    }
+    if (snap.bid_count != 9) {
+        std::cerr << "Expected bid_count 9, got " << snap.bid_count << std::endl;
+        return false;
+    }
+    if (snap.ask_count != 7) {
+        std::cerr << "Expected ask_count 7, got " << snap.ask_count << std::endl;
+        return false;
+    }
+    if (snap.last_md_seq_num != 178610232) {
+        std::cerr << "Expected last_md_seq_num 178610232, got " << snap.last_md_seq_num << std::endl;
+        return false;
+    }
+
+    return true;
+}
+
+// ============================================================================
 // Multiple Messages Tests
 // ============================================================================
 
@@ -430,6 +555,26 @@ bool test_parse_invalid_length() {
     return true;
 }
 
+bool test_parse_snapshot_empty_buffer() {
+    mcast_parser parser("239.0.0.1", 0);
+
+    auto snapshots = parser.parse_snapshot_packet(nullptr, 0);
+    if (!snapshots.empty()) return false;
+
+    return true;
+}
+
+bool test_parse_snapshot_buffer_too_small() {
+    mcast_parser parser("239.0.0.1", 0);
+
+    const unsigned char raw_buffer[] = {0x53, 0x4e, 0x41};  // Only 3 bytes
+
+    auto snapshots = parser.parse_snapshot_packet(reinterpret_cast<const char*>(raw_buffer), sizeof(raw_buffer));
+    if (!snapshots.empty()) return false;
+
+    return true;
+}
+
 // ============================================================================
 // Main
 // ============================================================================
@@ -447,6 +592,10 @@ int main() {
     RUN_TEST(test_parse_single_trade);
     RUN_TEST(test_parse_heartbeat);
 
+    // Snapshot tests
+    RUN_TEST(test_parse_single_snapshot_info);
+    RUN_TEST(test_parse_two_snapshots_in_one_packet);
+
     // Multiple messages tests
     RUN_TEST(test_parse_two_new_orders_in_one_packet);
     RUN_TEST(test_parse_mixed_messages_in_one_packet);
@@ -456,6 +605,8 @@ int main() {
     RUN_TEST(test_parse_empty_buffer);
     RUN_TEST(test_parse_buffer_too_small);
     RUN_TEST(test_parse_invalid_length);
+    RUN_TEST(test_parse_snapshot_empty_buffer);
+    RUN_TEST(test_parse_snapshot_buffer_too_small);
 
     print_summary();
 

@@ -9,8 +9,8 @@
 #include <cstdint>
 #include <cstdio>
 
-#include "plo.hpp"
-#include "dgram.hpp"
+#include "../classes/plo.hpp"
+#include "../classes/dgram.hpp"
 
 // Error codes
 constexpr int OB_SUCCESS = 0;

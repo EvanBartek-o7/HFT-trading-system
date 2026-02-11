@@ -7,7 +7,7 @@
 #include <vector>
 #include <variant>
 
-#include "dgram.hpp"
+#include "../classes/dgram.hpp"
 
 // Variant to hold any message type
 using ParsedMessage = std::variant<std::monostate, new_order, delete_order, modify_order, trade, trade_summary, snapshot_info>;
@@ -25,12 +25,16 @@ public:
     // Parse entire packet, returns vector of parsed messages
     std::vector<ParsedPacket> parse_packet(const char* buffer, std::size_t length);
 
-private:
-    std::string multicast_ip_;
-    [[maybe_unused]] int is_snapshot_;
+    // Parse entire snapshot packet, returns vector of parsed messages
+    std::vector<snapshot_info> parse_snapshot_packet(const char* buffer, std::size_t length);
+    
 
+private:
     // Parse single message at offset, returns bytes consumed (0 on error)
     std::size_t parse_single_message(const char* buffer, std::size_t remaining, ParsedPacket& out);
+
+    // Parse snapshot message at offset, returns bytes consumed (0 on error)
+    std::size_t parse_snapshot_info(const char* buffer, std::size_t remaining, snapshot_info& out);
 };
 
 #endif // MCAST_PARSER_HPP
