@@ -26,6 +26,7 @@ struct Order {
     int32_t  price;
     uint32_t quantity;
     bool     is_bid;
+    bool     is_deleted = false;  // Track if order was deleted
 };
 
 class OrderBook {

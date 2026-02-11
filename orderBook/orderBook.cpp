@@ -35,8 +35,10 @@ int OrderBook::handleNewOrder(const new_order& msg) {
 
     bool is_bid = (side == SIDE::BUY);
 
-    // Check if order already exists
-    if (orderIdToOrderMap.find(order_id) != orderIdToOrderMap.end()) {
+    // Check if order already exists (active OR deleted)
+    auto existingIt = orderIdToOrderMap.find(order_id);
+    if (existingIt != orderIdToOrderMap.end()) {
+        // Order ID was seen before - reject regardless of is_deleted status
         std::cerr << "ERROR: Duplicate order_id " << order_id << std::endl;
         return OB_ERR_DUPLICATE_ORDER;
     }
@@ -57,7 +59,7 @@ int OrderBook::handleNewOrder(const new_order& msg) {
         if (result != 0) return result;
     }
 
-    orderIdToOrderMap[order_id] = {order_id, symbol, price, quantity, is_bid};
+    orderIdToOrderMap[order_id] = {order_id, symbol, price, quantity, is_bid, false};
 
     return OB_SUCCESS;
 }
@@ -72,6 +74,12 @@ int OrderBook::handleDeleteOrder(const delete_order& msg) {
     }
 
     Order& order = orderIt->second;
+    
+    // Skip if already deleted
+    if (order.is_deleted) {
+        return OB_ERR_ORDER_NOT_FOUND;
+    }
+
     int32_t price = order.price;
     uint32_t quantity = order.quantity;
 
@@ -84,7 +92,8 @@ int OrderBook::handleDeleteOrder(const delete_order& msg) {
     int result = ploIt->second->DEL(order_id, quantity);
     if (result != 0) return result;
 
-    orderIdToOrderMap.erase(orderIt);
+    // Mark as deleted instead of erasing
+    order.is_deleted = true;
 
     if (ploIt->second->is_empty()) {
         removePriceLevel(price);
@@ -132,6 +141,11 @@ int OrderBook::handleTrade(const trade& msg) {
     }
 
     Order& order = orderIt->second;
+    
+    if (order.is_deleted) {
+        return OB_ERR_ORDER_NOT_FOUND;
+    }
+
     int32_t price = order.price;
 
     auto ploIt = priceToPLOMap.find(price);
@@ -146,7 +160,7 @@ int OrderBook::handleTrade(const trade& msg) {
     if (result != 0) return result;
 
     if (filled) {
-        orderIdToOrderMap.erase(orderIt);
+        order.is_deleted = true;  // Mark as deleted instead of erasing
 
         if (ploIt->second->is_empty()) {
             removePriceLevel(price);

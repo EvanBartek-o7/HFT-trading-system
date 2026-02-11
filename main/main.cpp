@@ -104,7 +104,9 @@ void process_message(const ParsedPacket& packet,
                 break;
             }
 
-            get_or_create_book(books, msg.symbol)->handleNewOrder(msg);
+            book = get_or_create_book(books, msg.symbol);
+            book->handleNewOrder(msg);
+            symbol = msg.symbol;  // Set symbol so file writing works
             break;
         }
         case MSG_TYPE::DELETE_ORDER: {
