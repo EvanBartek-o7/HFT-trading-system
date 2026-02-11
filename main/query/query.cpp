@@ -3,6 +3,7 @@
 #include <sstream>
 #include <string>
 #include <cstdint>
+#include <climits>
 
 void print_usage(const char* program_name) {
     std::cerr << "Usage:" << std::endl;
@@ -38,6 +39,11 @@ int query_volume(uint32_t target_symbol, uint32_t start_seq, uint32_t end_seq) {
     uint32_t trade_count = 0;
     uint32_t min_seq_found = UINT32_MAX;
     uint32_t max_seq_found = 0;
+    
+    // Track file's overall range for the target symbol
+    uint32_t file_min_seq = UINT32_MAX;
+    uint32_t file_max_seq = 0;
+    bool symbol_exists = false;
 
     // Parse CSV: SeqNum,OrderID,Symbol,AggressorSide,TradeQty,TradePrice,Timestamp
     while (std::getline(file, line)) {
@@ -62,6 +68,13 @@ int query_volume(uint32_t target_symbol, uint32_t start_seq, uint32_t end_seq) {
         std::getline(ss, token, ',');
         uint32_t trade_qty = std::stoul(token);
 
+        // Track file range for this symbol
+        if (symbol == target_symbol) {
+            symbol_exists = true;
+            if (seq_num < file_min_seq) file_min_seq = seq_num;
+            if (seq_num > file_max_seq) file_max_seq = seq_num;
+        }
+
         // Check if this trade matches our criteria (inclusive range)
         if (symbol == target_symbol && seq_num >= start_seq && seq_num <= end_seq) {
             total_volume += trade_qty;
@@ -74,8 +87,24 @@ int query_volume(uint32_t target_symbol, uint32_t start_seq, uint32_t end_seq) {
 
     file.close();
 
+    // Check if symbol exists in file
+    if (!symbol_exists) {
+        std::cerr << "Error: No trades found for symbol " << target_symbol << " in file" << std::endl;
+        return 1;
+    }
+
     std::cout << "Symbol: " << target_symbol << std::endl;
+    std::cout << "File Range: [" << file_min_seq << ", " << file_max_seq << "]" << std::endl;
     std::cout << "Requested Range: [" << start_seq << ", " << end_seq << "]" << std::endl;
+
+    // Check if requested range is outside file data
+    if (end_seq < file_min_seq) {
+        std::cerr << "Warning: Requested range is entirely before available data" << std::endl;
+    } else if (start_seq > file_max_seq) {
+        std::cerr << "Warning: Requested range is entirely after available data" << std::endl;
+    } else if (start_seq < file_min_seq || end_seq > file_max_seq) {
+        std::cerr << "Warning: Requested range partially outside available data" << std::endl;
+    }
     
     if (trade_count > 0) {
         std::cout << "Actual Range Found: [" << min_seq_found << ", " << max_seq_found << "]" << std::endl;
@@ -107,6 +136,11 @@ int query_bbo(uint32_t target_symbol, uint32_t target_seq) {
     uint32_t ask_qty = 0;
     int32_t ask_price = 0;
 
+    // Track first non-zero seq_num for this symbol
+    uint32_t first_valid_seq = UINT32_MAX;
+    uint32_t last_valid_seq = 0;
+    bool symbol_exists = false;
+
     // Parse CSV: Symbol,SeqNum,BidQty,BidPrice,AskQty,AskPrice
     while (std::getline(file, line)) {
         std::stringstream ss(line);
@@ -124,6 +158,14 @@ int query_bbo(uint32_t target_symbol, uint32_t target_seq) {
 
         // Skip if not our symbol
         if (symbol != target_symbol) continue;
+
+        symbol_exists = true;
+
+        // Track first non-zero and last seq_num for this symbol
+        if (seq_num != 0) {
+            if (seq_num < first_valid_seq) first_valid_seq = seq_num;
+            if (seq_num > last_valid_seq) last_valid_seq = seq_num;
+        }
 
         // Skip if seq_num is beyond our target
         if (seq_num > target_seq) continue;
@@ -156,6 +198,24 @@ int query_bbo(uint32_t target_symbol, uint32_t target_seq) {
     }
 
     file.close();
+
+    // Check if symbol exists in file
+    if (!symbol_exists) {
+        std::cerr << "Error: No data found for symbol " << target_symbol << " in file" << std::endl;
+        return 1;
+    }
+
+    // Check if requested seq is before available data
+    if (first_valid_seq != UINT32_MAX && target_seq < first_valid_seq) {
+        std::cerr << "Error: Requested seq " << target_seq << " is before available data (first valid seq: " << first_valid_seq << ")" << std::endl;
+        return 1;
+    }
+
+    // Check if requested seq is after available data
+    if (last_valid_seq != 0 && target_seq > last_valid_seq) {
+        std::cerr << "Warning: Requested seq " << target_seq << " is after last available data (last seq: " << last_valid_seq << ")" << std::endl;
+        std::cerr << "Returning most recent BBO" << std::endl;
+    }
 
     if (!found) {
         std::cerr << "No BBO found for symbol " << target_symbol << " at or before seq " << target_seq << std::endl;
