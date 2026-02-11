@@ -4,64 +4,71 @@
 #include <string>
 #include <cstdint>
 
-int main() {
-    std::string filename = "./data/snapshots.csv";
-    uint32_t seq_start, seq_end, symbol_filter;
-    std::cout << "Enter symbol to filter (e.g., 1 or 2): ";
-    std::cin >> symbol_filter;
-    std::cout << "Enter start sequence number: ";
-    std::cin >> seq_start;
-    std::cout << "Enter end sequence number: ";
-    std::cin >> seq_end;
+void print_usage(const char* program_name) {
+    std::cerr << "Usage: " << program_name << " <symbol> <start_seq> <end_seq>" << std::endl;
+    std::cerr << "Example: " << program_name << " 1 181883590 181883600" << std::endl;
+}
 
-    std::ifstream file(filename);
-    if (!file) {
-        std::cerr << "Failed to open file: " << filename << "\n";
+int main(int argc, char* argv[]) {
+    if (argc < 4) {
+        print_usage(argv[0]);
         return 1;
     }
 
+    uint32_t target_symbol = std::stoul(argv[1]);
+    uint32_t start_seq = std::stoul(argv[2]);
+    uint32_t end_seq = std::stoul(argv[3]);
+    std::string trades_file = ".//data/trades.csv";
+
+    std::ifstream file(trades_file);
+    if (!file.is_open()) {
+        std::cerr << "Error: Could not open file: " << trades_file << std::endl;
+        return 1;
+    }
+
+    // Skip header line
     std::string line;
-    // Skip header
     std::getline(file, line);
 
-    uint64_t total_volume = 0;
+    uint64_t total_qty = 0;
+    uint32_t trade_count = 0;
 
+    // Parse CSV: SeqNum,OrderID,Symbol,AggressorSide,TradeQty,TradePrice,Timestamp
     while (std::getline(file, line)) {
         std::stringstream ss(line);
-        std::string cell;
-
-        uint32_t symbol, seq_num;
-        double bid_price, ask_price;
-        uint32_t bid_qty, ask_qty;
-        uint64_t cumulative_volume;
-
-        // Symbol
-        std::getline(ss, cell, ',');
-        symbol = std::stoul(cell);
+        std::string token;
 
         // SeqNum
-        std::getline(ss, cell, ',');
-        seq_num = std::stoul(cell);
+        std::getline(ss, token, ',');
+        uint32_t seq_num = std::stoul(token);
 
-        // Skip other fields until CumulativeVolume
-        std::getline(ss, cell, ','); // BidPrice
-        std::getline(ss, cell, ','); // BidQty
-        std::getline(ss, cell, ','); // AskPrice
-        std::getline(ss, cell, ','); // AskQty
+        // OrderID (skip)
+        std::getline(ss, token, ',');
 
-        // CumulativeVolume
-        std::getline(ss, cell, ',');
-        cumulative_volume = std::stoull(cell);
+        // Symbol
+        std::getline(ss, token, ',');
+        uint32_t symbol = std::stoul(token);
 
-        // Count volume only within the range and matching the symbol
-        if (seq_num >= seq_start && seq_num <= seq_end && symbol == symbol_filter) {
-            total_volume += cumulative_volume;
+        // AggressorSide (skip)
+        std::getline(ss, token, ',');
+
+        // TradeQty
+        std::getline(ss, token, ',');
+        uint32_t trade_qty = std::stoul(token);
+
+        // Check if this trade matches our criteria
+        if (symbol == target_symbol && seq_num >= start_seq && seq_num <= end_seq) {
+            total_qty += trade_qty;
+            trade_count++;
         }
     }
 
-    std::cout << "Total volume traded for symbol " << symbol_filter
-              << " between seq " << seq_start
-              << " and " << seq_end << " is " << total_volume << "\n";
+    file.close();
+
+    std::cout << "Symbol: " << target_symbol << std::endl;
+    std::cout << "Sequence Range: " << start_seq << " - " << end_seq << std::endl;
+    std::cout << "Trades Found: " << trade_count << std::endl;
+    std::cout << "Total Quantity: " << total_qty << std::endl;
 
     return 0;
 }
