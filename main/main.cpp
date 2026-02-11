@@ -97,9 +97,14 @@ void process_message(const ParsedPacket& packet,
     switch (packet.msg_type) {
         case MSG_TYPE::NEW_ORDER: {
             const auto& msg = std::get<new_order>(packet.message);
-            symbol = msg.symbol;
-            book = get_or_create_book(books, symbol);
-            book->handleNewOrder(msg);
+
+            // Check if message exists in an order book before processing
+            OrderBook *checkBook = find_book_by_order(books, msg.order_id);
+            if (!checkBook) {
+                break;
+            }
+
+            get_or_create_book(books, msg.symbol)->handleNewOrder(msg);
             break;
         }
         case MSG_TYPE::DELETE_ORDER: {
@@ -192,15 +197,40 @@ int main(int argc, char* argv[]) {
     std::signal(SIGINT, signal_handler);
 
     NetworkManager network;
-    for (int i = 1; i < argc - 1; i += 2) {
-        network.addMulticast(argv[i], argv[i + 1], local_ip);
+
+    //./$(BIN) $(LIVE_MCAST_IP) $(LIVE_MCAST_PORT) $(SNAPSHOT_MCAST_IP) $(SNAPSHOT_MCAST_PORT) $(LOCAL_INTERFACE)
+
+    // Assuming argc should be at least 6: program_name, live_ip, live_port, snapshot_ip, snapshot_port, local_interface
+    if (argc < 6) {
+        std::cerr << "Usage: " << argv[0] << " <LIVE_MCAST_IP> <LIVE_MCAST_PORT> <SNAPSHOT_MCAST_IP> <SNAPSHOT_MCAST_PORT> <LOCAL_INTERFACE>" << std::endl;
+        return 1;
     }
-    network.setupEpoll();
+
+    // Live network (first multicast group)
+    if (!network.addMulticast(argv[1], argv[2], local_ip)) {
+        std::cerr << "Failed to add live multicast group" << std::endl;
+        return 1;
+    }
+    std::cout << "Live network joined: " << argv[1] << ":" << argv[2] << std::endl;
+
+    // Snapshot network (second multicast group)
+    if (!network.addMulticast(argv[3], argv[4], local_ip)) {
+        std::cerr << "Failed to add snapshot multicast group" << std::endl;
+        return 1;
+    }
+    std::cout << "Snapshot network joined: " << argv[3] << ":" << argv[4] << std::endl;
+
+    if (!network.setupEpoll()) {
+        std::cerr << "Failed to setup epoll for network" << std::endl;
+        return 1;
+    }
+
+    std::cout << "Listening on " << network.groupCount() << " group(s)...\n" << std::endl;
 
     std::unordered_map<uint32_t, OrderBook*> books;
     mcast_parser parser("", 0);
 
-    // Setup snapshot file
+        // Setup snapshot file
     std::filesystem::path snapshot_path("./query/data/snapshots.csv");
     if (std::filesystem::exists(snapshot_path)) {
         std::filesystem::remove(snapshot_path); 
@@ -214,19 +244,43 @@ int main(int argc, char* argv[]) {
     }
     TradeWriter trade_writer(trade_path.string());
 
-    char buf[1500];
+
     uint64_t msg_count = 0;
     uint64_t packet_count = 0;
+    uint64_t packet_count_snap = 0;
     uint32_t last_seq = 0;
     uint64_t last_flush_count = 0;
     constexpr uint64_t FLUSH_INTERVAL = 100;  // Flush every 100 messages
 
-    while (g_running) {
-        ssize_t bytes = network.poll(buf, sizeof(buf));
-        if (bytes <= 0) continue;
+    std::cout << "Processing Feed..." << std::endl;
 
-        packet_count++;
-        auto messages = parser.parse_packet(buf, static_cast<size_t>(bytes));
+    // Main Loop
+    char buf_live[1500];
+    char buf_snap[1500];
+
+    int live_socket = network.getSocket(0);   // First socket added (live)
+    int snap_socket = network.getSocket(1);   // Second socket added (snapshot)
+
+    while (true) {
+        int which_socket = -1;
+        
+        // Poll returns which socket has data
+        ssize_t bytes = network.poll(buf_live, sizeof(buf_live), which_socket);
+
+        if (bytes < 0) {
+            break;
+        }
+
+        if (bytes == 0) {
+            continue;
+        }
+
+        // Determine which buffer to use based on socket
+        if (which_socket == live_socket) {
+            std::cout << "Received live packet (" << bytes << " bytes)" << std::endl;
+            packet_count++;
+
+            auto messages = parser.parse_packet(buf_live, static_cast<std::size_t>(bytes));
 
         for (const auto& packet : messages) {
             msg_count++;
@@ -234,6 +288,41 @@ int main(int argc, char* argv[]) {
             process_message(packet, books, &file_writer, &trade_writer);
         }
 
+            print_all_books(books, msg_count, packet_count, last_seq);
+            
+        } else if (which_socket == snap_socket) {
+            // Copy to snapshot buffer
+            memcpy(buf_snap, buf_live, bytes);
+            std::cout << "Received snapshot packet (" << bytes << " bytes)" << std::endl;
+            
+            packet_count_snap++;
+
+            // Process snapshot packet (NOT parse_packet!)
+            auto messages = parser.parse_snapshot_packet(buf_snap, static_cast<std::size_t>(bytes));
+
+            // If still processing snapshot, keep reading MORE packets from network
+            while (parser._is_processing_snap) {
+                bytes = network.poll(buf_snap, sizeof(buf_snap), which_socket);
+                
+                if (bytes <= 0 || which_socket != snap_socket) {
+                    break;  // No more snapshot data or got live data
+                }
+                
+                packet_count_snap++;
+                // Parse and accumulate more snapshot messages
+                messages = parser.parse_snapshot_packet(buf_snap, static_cast<std::size_t>(bytes));
+            }
+
+            // Process all accumulated snapshot messages
+            for (const auto& packet : messages) {
+                msg_count++;
+                last_seq = packet.seq_num;
+                process_message(packet, books);
+            }
+
+            print_all_books(books, msg_count, packet_count, last_seq);
+        }
+    }
         // Periodic flush to ensure data is written to disk
         if (msg_count - last_flush_count >= FLUSH_INTERVAL) {
             file_writer.flush();

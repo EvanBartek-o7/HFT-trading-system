@@ -101,8 +101,10 @@ bool NetworkManager::setupEpoll() {
     return true;
 }
 
-ssize_t NetworkManager::poll(char* buf, std::size_t max_len) {
+// In network.cpp - modify the poll function
+ssize_t NetworkManager::poll(char* buf, std::size_t max_len, int& out_fd) {
     if (!epoll_ready_) {
+        out_fd = -1;
         return -1;
     }
 
@@ -111,23 +113,25 @@ ssize_t NetworkManager::poll(char* buf, std::size_t max_len) {
 
     if (nfds < 0) {
         if (errno == EINTR) {
+            out_fd = -1;
             return 0;  // Interrupted, try again
         }
         std::cerr << "epoll_wait error: " << strerror(errno) << std::endl;
+        out_fd = -1;
         return -1;
     }
 
     if (nfds == 0) {
+        out_fd = -1;
         return 0;  // No data available
     }
 
     // Read from first ready socket
-    // Note: In a more sophisticated implementation, you might want to
-    // read from all ready sockets and return them in a queue
     for (int i = 0; i < nfds; ++i) {
         ssize_t bytes = read(events[i].data.fd, buf, max_len);
 
         if (bytes > 0) {
+            out_fd = events[i].data.fd;  // Set which socket we read from
             return bytes;
         }
 
@@ -136,6 +140,7 @@ ssize_t NetworkManager::poll(char* buf, std::size_t max_len) {
         }
     }
 
+    out_fd = -1;
     return 0;
 }
 
