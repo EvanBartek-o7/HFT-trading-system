@@ -1,199 +1,266 @@
-#include <iostream>
-#include <cstring>
-#include <functional>
-#include <vector>
-
+#include <gtest/gtest.h>
 #include "orderBook.hpp"
 
-// ============================================================================
-// Test Framework
-// ============================================================================
 
-struct TestResult {
-    std::string name;
-    bool passed;
-    std::string message;
-};
-
-static std::vector<TestResult> test_results;
-
-#define RUN_TEST(test_func) run_test(#test_func, test_func)
-
-void run_test(const std::string& name, std::function<bool()> test_func) {
-    std::cout << "Running: " << name << "... ";
-    try {
-        bool passed = test_func();
-        test_results.push_back({name, passed, passed ? "OK" : "FAILED"});
-        std::cout << (passed ? "PASSED" : "FAILED") << std::endl;
-    } catch (const std::exception& e) {
-        test_results.push_back({name, false, std::string("EXCEPTION: ") + e.what()});
-        std::cout << "EXCEPTION: " << e.what() << std::endl;
-    }
+// Message Builders
+static new_order N(uint64_t id, SIDE side, uint32_t qty, int32_t px) {
+new_order m{};
+m.order_id = id;
+m.symbol = 1;
+m.side = side;
+m.quantity = qty;
+m.price = px;
+return m;
 }
 
-void print_summary() {
-    std::cout << "\n========================================\n";
-    std::cout << "            TEST SUMMARY                \n";
-    std::cout << "========================================\n";
-
-    int passed = 0;
-    int failed = 0;
-
-    for (const auto& result : test_results) {
-        if (result.passed) passed++;
-        else {
-            failed++;
-            std::cout << "  FAILED: " << result.name
-                      << " (" << result.message << ")\n";
-        }
-    }
-
-    std::cout << "\n  Passed: " << passed << "/" << test_results.size() << "\n";
-    std::cout << "  Failed: " << failed << "/" << test_results.size() << "\n";
-    std::cout << "========================================\n";
+static delete_order D(uint64_t id) {
+delete_order m{};
+m.order_id = id;
+return m;
 }
 
-// ============================================================================
-// Helpers — build real message structs
-// ============================================================================
-
-new_order make_new(uint64_t id, int32_t price, uint32_t qty, SIDE side)
-{
-    new_order m{};
-    m.order_id = id;
-    m.price = price;
-    m.quantity = qty;
-    m.side = side;
-    return m;
+static modify_order M(uint64_t id, SIDE side, uint32_t qty, int32_t px) {
+modify_order m{};
+m.order_id = id;
+m.side = side;
+m.quantity = qty;
+m.price = px;
+return m;
 }
 
-delete_order make_delete(uint64_t id)
-{
-    delete_order m{};
-    m.order_id = id;
-    return m;
+static trade T(uint64_t id, uint32_t qty, int32_t px) {
+trade m{};
+m.order_id = id;
+m.quantity = qty;
+m.price = px;
+return m;
 }
 
-modify_order make_modify(uint64_t id, int32_t price, uint32_t qty)
-{
-    modify_order m{};
-    m.order_id = id;
-    m.price = price;
-    m.quantity = qty;
-    return m;
+
+// BASIC INSERT / DELETE / MODIFY / TRADE
+TEST(Core, InsertDeleteModifyTradeLifecycle) {
+OrderBook ob;
+
+
+EXPECT_EQ(ob.handleNewOrder(N(1, SIDE::BUY, 100, 1000)), OB_SUCCESS);
+EXPECT_EQ(ob.handleModifyOrder(M(1, SIDE::BUY, 150, 1010)), OB_SUCCESS);
+EXPECT_EQ(ob.handleTrade(T(1, 50, 1010)), OB_SUCCESS);
+EXPECT_EQ(ob.handleDeleteOrder(D(1)), OB_SUCCESS);
+
+EXPECT_EQ(ob.getBestBid(), nullptr);
+
+
 }
 
-trade make_trade(uint64_t id, int32_t price, uint32_t qty, SIDE side)
-{
-    trade m{};
-    m.order_id = id;
-    m.price = price;
-    m.quantity = qty;
-    return m;
+
+// FIFO INSIDE PRICE LEVEL
+TEST(FIFO, OrdersExecuteInArrivalOrder) {
+OrderBook ob;
+
+
+ob.handleNewOrder(N(1, SIDE::BUY, 50, 1000));
+ob.handleNewOrder(N(2, SIDE::BUY, 50, 1000));
+
+// Trade first order fully
+ob.handleTrade(T(1, 50, 1000));
+
+auto bestBid = ob.getBestBid();
+ASSERT_NE(bestBid, nullptr);
+
+// Remaining order should be order #2
+EXPECT_EQ(bestBid->total_qty.raw(), 50);
+EXPECT_EQ(bestBid->num_orders, 1);
+
+
 }
 
-// ============================================================================
-// Tests
-// ============================================================================
 
-bool test_empty_book() {
-    OrderBook book;
+// MULTI ORDER SAME PRICE
+TEST(PriceLevel, MultipleOrdersAggregateCorrectly) {
+OrderBook ob;
 
-    if (book.getBestBid() != nullptr) return false;
-    if (book.getBestAsk() != nullptr) return false;
-    if (book.getSpread() != -1) return false;
 
-    return true;
+ob.handleNewOrder(N(1, SIDE::BUY, 100, 1000));
+ob.handleNewOrder(N(2, SIDE::BUY, 200, 1000));
+ob.handleNewOrder(N(3, SIDE::BUY, 300, 1000));
+
+auto bestBid = ob.getBestBid();
+ASSERT_NE(bestBid, nullptr);
+
+EXPECT_EQ(bestBid->total_qty.raw(), 600);
+EXPECT_EQ(bestBid->num_orders, 3);
+
+
 }
 
-bool test_add_single_bid() {
-    OrderBook book;
 
-    auto msg = make_new(1001, 100, 50, SIDE::BUY);
+// HEAP CLEANUP / STALE PRICE LEVEL
+TEST(Heap, StalePriceLevelRemovedAfterAllOrdersGone) {
+OrderBook ob;
 
-    if (book.handleNewOrder(msg) != OB_SUCCESS) return false;
 
-    auto* best = book.getBestBid();
-    if (!best) return false;
-    if (best->price != 100) return false;
-    if (best->total_qty != 50) return false;
+ob.handleNewOrder(N(1, SIDE::BUY, 100, 1000));
+ob.handleDeleteOrder(D(1));
 
-    return true;
+auto bestBid = ob.getBestBid();
+EXPECT_EQ(bestBid, nullptr);
+
+
 }
 
-bool test_add_single_ask() {
-    OrderBook book;
 
-    auto msg = make_new(1001, 105, 30, SIDE::SELL);
+// SPREAD EDGE CASES
+TEST(Spread, CorrectSpreadAfterUpdates) {
+OrderBook ob;
 
-    if (book.handleNewOrder(msg) != OB_SUCCESS) return false;
 
-    auto* best = book.getBestAsk();
-    if (!best) return false;
-    if (best->price != 105) return false;
-    if (best->total_qty != 30) return false;
+ob.handleNewOrder(N(1, SIDE::BUY, 100, 1000));
+ob.handleNewOrder(N(2, SIDE::SELL, 100, 1050));
+EXPECT_EQ(ob.getSpread(), 50);
 
-    return true;
+ob.handleModifyOrder(M(1, SIDE::BUY, 100, 1020));
+EXPECT_EQ(ob.getSpread(), 30);
+
+
 }
 
-bool test_spread() {
-    OrderBook book;
-
-    auto bid = make_new(1, 100, 50, SIDE::BUY);
-    auto ask = make_new(2, 105, 50, SIDE::SELL);
-
-    book.handleNewOrder(bid);
-    book.handleNewOrder(ask);
-
-    return book.getSpread() == 5;
+TEST(Spread, EmptyBookReturnsZero) {
+OrderBook ob;
+EXPECT_EQ(ob.getSpread(), 0);
 }
 
-bool test_delete() {
-    OrderBook book;
 
-    auto add = make_new(1, 100, 50, SIDE::BUY);
-    book.handleNewOrder(add);
-
-    auto del = make_delete(1);
-
-    if (book.handleDeleteOrder(del) != OB_SUCCESS) return false;
-
-    return book.getBestBid() == nullptr;
+// ERROR HANDLING
+TEST(Errors, DeleteUnknownOrder) {
+OrderBook ob;
+EXPECT_EQ(ob.handleDeleteOrder(D(999)), OB_ERR_ORDER_NOT_FOUND);
 }
 
-bool test_trade_full_fill() {
-    OrderBook book;
-
-    auto add = make_new(1, 100, 50, SIDE::BUY);
-    book.handleNewOrder(add);
-
-    auto t = make_trade(1, 100, 50, SIDE::BUY);
-
-    if (book.handleTrade(t) != OB_SUCCESS) return false;
-
-    return book.getBestBid() == nullptr;
+TEST(Errors, ModifyUnknownOrder) {
+OrderBook ob;
+EXPECT_EQ(ob.handleModifyOrder(M(1, SIDE::BUY, 10, 1000)),
+OB_ERR_ORDER_NOT_FOUND);
 }
 
-// ============================================================================
-// Main
-// ============================================================================
+TEST(Errors, TradeUnknownOrder) {
+OrderBook ob;
+EXPECT_EQ(ob.handleTrade(T(1, 10, 1000)),
+OB_ERR_ORDER_NOT_FOUND);
+}
 
-int main() {
-    std::cout << "========================================\n";
-    std::cout << "       OrderBook Unit Tests             \n";
-    std::cout << "========================================\n\n";
+TEST(Errors, DuplicateOrderRejected) {
+OrderBook ob;
+EXPECT_EQ(ob.handleNewOrder(N(1, SIDE::BUY, 10, 1000)), OB_SUCCESS);
+EXPECT_EQ(ob.handleNewOrder(N(1, SIDE::BUY, 10, 1000)),
+OB_ERR_DUPLICATE_ORDER);
+}
 
-    RUN_TEST(test_empty_book);
-    RUN_TEST(test_add_single_bid);
-    RUN_TEST(test_add_single_ask);
-    RUN_TEST(test_spread);
-    RUN_TEST(test_delete);
-    RUN_TEST(test_trade_full_fill);
 
-    print_summary();
+// FULL FILL REMOVES PRICE LEVEL
+TEST(Fill, FullFillRemovesLevel) {
+OrderBook ob;
 
-    for (auto& r : test_results)
-        if (!r.passed) return 1;
 
-    return 0;
+ob.handleNewOrder(N(1, SIDE::SELL, 100, 1100));
+ob.handleTrade(T(1, 100, 1100));
+
+EXPECT_EQ(ob.getBestAsk(), nullptr);
+
+
+}
+
+
+// MODIFY MOVES BETWEEN PRICE LEVELS
+TEST(Modify, OrderMovesToNewPriceLevel) {
+OrderBook ob;
+
+
+ob.handleNewOrder(N(1, SIDE::BUY, 100, 1000));
+ob.handleModifyOrder(M(1, SIDE::BUY, 100, 1050));
+
+auto bestBid = ob.getBestBid();
+ASSERT_NE(bestBid, nullptr);
+EXPECT_EQ(bestBid->price.raw(), 1050);
+
+
+}
+
+
+// CLEAR BOOK
+TEST(Book, ClearRemovesEverything) {
+OrderBook ob;
+
+
+ob.handleNewOrder(N(1, SIDE::BUY, 100, 1000));
+ob.handleNewOrder(N(2, SIDE::SELL, 100, 1100));
+
+ob.clear();
+
+EXPECT_EQ(ob.getBestBid(), nullptr);
+EXPECT_EQ(ob.getBestAsk(), nullptr);
+EXPECT_EQ(ob.getSpread(), 0);
+
+
+}
+
+
+// STRESS TEST (SAFE FOR CI)
+TEST(Stress, InsertModifyTradeDeleteManyOrders) {
+OrderBook ob;
+
+
+const int NORDERS = 10000;
+
+for (int i = 1; i <= NORDERS; ++i)
+    ob.handleNewOrder(N(i, SIDE::BUY, 100, 1000 + (i % 10)));
+
+for (int i = 1; i <= NORDERS; ++i)
+    ob.handleModifyOrder(M(i, SIDE::BUY, 150, 1010));
+
+for (int i = 1; i <= NORDERS; ++i)
+    ob.handleTrade(T(i, 150, 1010));
+
+EXPECT_EQ(ob.getBestBid(), nullptr);
+
+
+}
+
+
+// FIFO PARTIAL FILLS
+TEST(FIFO, PartialFillKeepsOrderAtFront) {
+OrderBook ob;
+
+
+ob.handleNewOrder(N(1, SIDE::BUY, 100, 1000));
+ob.handleNewOrder(N(2, SIDE::BUY, 100, 1000));
+
+ob.handleTrade(T(1, 50, 1000));
+
+auto bestBid = ob.getBestBid();
+ASSERT_NE(bestBid, nullptr);
+
+EXPECT_EQ(bestBid->total_qty.raw(), 150);
+EXPECT_EQ(bestBid->num_orders, 2);
+
+
+}
+
+
+// PRICE CROSSING (BEST BID/ASK ORDERING)
+TEST(BookOrdering, BestBidHighestBestAskLowest) {
+OrderBook ob;
+
+
+ob.handleNewOrder(N(1, SIDE::BUY, 10, 1000));
+ob.handleNewOrder(N(2, SIDE::BUY, 10, 1020));
+ob.handleNewOrder(N(3, SIDE::BUY, 10, 1010));
+
+ob.handleNewOrder(N(4, SIDE::SELL, 10, 1100));
+ob.handleNewOrder(N(5, SIDE::SELL, 10, 1080));
+ob.handleNewOrder(N(6, SIDE::SELL, 10, 1090));
+
+EXPECT_EQ(ob.getBestBid()->price.raw(), 1020);
+EXPECT_EQ(ob.getBestAsk()->price.raw(), 1080);
+
+
 }
