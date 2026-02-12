@@ -1,30 +1,28 @@
-#pragma once
 #ifndef PRICELEVEL_HPP
 #define PRICELEVEL_HPP
 
-#include <list>
+#include <unordered_map>
 #include <cstdint>
-#include "types.hpp"
+#include <cstddef>  // for size_t
 
 class PriceLevel {
 public:
-    Price price;
-    Quantity total_qty;
-    uint32_t num_orders;
-    bool is_bid;
+    explicit PriceLevel(int32_t price);
+    
+    void addOrder(uint64_t order_id, uint32_t quantity);
+    void removeOrder(uint64_t order_id);
+    void modifyOrder(uint64_t order_id, uint32_t new_quantity);
+    
+    int32_t getPrice() const { return price_; }
+    uint32_t getTotalQuantity() const { return total_quantity_; }
+    std::size_t getOrderCount() const { return order_count_; }
+    const std::unordered_map<uint64_t, uint32_t>& getOrders() const { return orders_; }
 
-    // FIFO order priority
-    std::list<OrderId> order_list;
-
-    PriceLevel(Price p, Quantity tq, uint32_t no, OrderId oid, bool bid);
-
-    int ADD(OrderId oid, Quantity qty);
-    int DEL(OrderId oid, Quantity qty);
-    int MOD(OrderId oid, int32_t delta_qty);
-    int TRD(OrderId oid, Quantity qty, bool filled);
-
-    Quantity get_qty() const;
-    bool is_empty() const;
+private:
+    int32_t price_;
+    uint32_t total_quantity_;
+    std::size_t order_count_;
+    std::unordered_map<uint64_t, uint32_t> orders_;
 };
 
 #endif // PRICELEVEL_HPP
