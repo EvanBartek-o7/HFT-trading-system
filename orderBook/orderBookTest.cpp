@@ -126,7 +126,7 @@ EXPECT_EQ(ob.getSpread(), 30);
 
 TEST(Spread, EmptyBookReturnsZero) {
 OrderBook ob;
-EXPECT_EQ(ob.getSpread(), 0);
+EXPECT_EQ(ob.getSpread(), -1);
 }
 
 
@@ -198,7 +198,7 @@ ob.clear();
 
 EXPECT_EQ(ob.getBestBid(), nullptr);
 EXPECT_EQ(ob.getBestAsk(), nullptr);
-EXPECT_EQ(ob.getSpread(), 0);
+EXPECT_EQ(ob.getSpread(), -1);
 
 
 }

@@ -103,6 +103,7 @@ int OrderBook::handleDeleteOrder(const delete_order& msg) {
 int OrderBook::handleModifyOrder(const modify_order& msg) {
     OrderId order_id(msg.order_id);
     Quantity new_quantity(msg.quantity);
+    Price new_price(msg.price);
 
     auto orderIt = orderIdToOrderMap.find(order_id);
     if (orderIt == orderIdToOrderMap.end()) {
@@ -124,10 +125,39 @@ int OrderBook::handleModifyOrder(const modify_order& msg) {
         std::cerr << "ERROR: Price level not found for price " << price.raw() << std::endl;
         return OB_ERR_PRICE_LEVEL_NOT_FOUND;
     }
+    
 
-    int result = ploIt->second->MOD(order_id, delta_qty);
-    if (result != 0) return result;
+    if (price != new_price){
+        // Remove from old price level
+        int result = ploIt->second->DEL(order_id, order.quantity);
+        if (result != 0) return result;
 
+        if (ploIt->second->is_empty()) {
+            removePriceLevel(price);
+        }
+
+        // Add to new price level
+        auto newPloIt = priceToPLOMap.find(new_price);
+        if (newPloIt == priceToPLOMap.end()) {
+            PriceLevel* newLevel = new PriceLevel(new_price, new_quantity, 1, order_id, order.is_bid);
+            priceToPLOMap[new_price] = newLevel;
+
+            if (order.is_bid) {
+                maxBidHeap.push(newLevel);
+            } else {
+                minAskHeap.push(newLevel);
+            }
+        } else {
+            int result = newPloIt->second->ADD(order_id, new_quantity);
+            if (result != 0) return result;
+        }
+
+        order.price = new_price;
+    }
+    else{
+        int result = ploIt->second->MOD(order_id, delta_qty);
+        if (result != 0) return result;
+    }
     order.quantity = new_quantity;
 
     return OB_SUCCESS;
