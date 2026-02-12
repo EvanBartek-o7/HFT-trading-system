@@ -1,186 +1,312 @@
 #include "mcast_parser.hpp"
+#include <stdexcept>
+#include <sstream>
+#include <iomanip>
+#include <algorithm>
 #include <cstring>
-#include <iostream>
 
-mcast_parser::mcast_parser(const std::string& mcast_ip, int flag)
-{
-}
-
-std::size_t mcast_parser::parse_single_message(const char* buffer, std::size_t remaining, ParsedPacket& out) {
-    // Parse header first
-    md_header header;
-    std::memcpy(&header, buffer, sizeof(md_header));
-
-    out.msg_type = header.msg_type;
-    out.seq_num = header.seq_num;
-
-    // Use header.length to determine message size
-    uint16_t msg_len = header.length;
-
-    // Sanity check
-    if (msg_len < sizeof(md_header) || msg_len > remaining) {
-        std::cerr << "Invalid message length: " << msg_len << " (remaining: " << remaining << ")" << std::endl;
-        return 0;
-    }
-
-    // Parse body based on message type
-    switch (header.msg_type) {
-        case MSG_TYPE::NEW_ORDER:
-            if (msg_len >= sizeof(new_order)) {
-                new_order msg;
-                std::memcpy(&msg, buffer, sizeof(new_order));
-                out.message = msg;
-            }
-            break;
-
-        case MSG_TYPE::DELETE_ORDER:
-            if (msg_len >= sizeof(delete_order)) {
-                delete_order msg;
-                std::memcpy(&msg, buffer, sizeof(delete_order));
-                out.message = msg;
-            }
-            break;
-
-        case MSG_TYPE::MODIFY_ORDER:
-            if (msg_len >= sizeof(modify_order)) {
-                modify_order msg;
-                std::memcpy(&msg, buffer, sizeof(modify_order));
-                out.message = msg;
-            }
-            break;
-
-        case MSG_TYPE::TRADE:
-            if (msg_len >= sizeof(trade)) {
-                trade msg;
-                std::memcpy(&msg, buffer, sizeof(trade));
-                out.message = msg;
-            }
-            break;
-
-        case MSG_TYPE::TRADE_SUMMARY:
-            if (msg_len >= sizeof(trade_summary)) {
-                trade_summary msg;
-                std::memcpy(&msg, buffer, sizeof(trade_summary));
-                out.message = msg;
-            }
-            break;
-
-        case MSG_TYPE::HEARTBEAT:
-            // No body for heartbeat
-            out.message = std::monostate{};
-            break;
-
-        default:
-            out.message = std::monostate{};
-            break;
-    }
-
-    return msg_len;
-}
-
-std::vector<ParsedPacket> mcast_parser::parse_packet(const char* buffer, std::size_t length) {
-    std::vector<ParsedPacket> messages;
-
-    if (!buffer || length < sizeof(md_header)) {
-        return messages;
-    }
-
-    std::size_t offset = 0;
-
-    while (offset < length) {
-        std::size_t remaining = length - offset;
-
-        // Need at least a header
-        if (remaining < sizeof(md_header)) {
-            break;
-        }
-
-        ParsedPacket packet;
-        std::size_t consumed = parse_single_message(buffer + offset, remaining, packet);
-
-        if (consumed == 0) {
-            // Parse error, skip rest of packet
-            break;
-        }
-
-        messages.push_back(packet);
-        offset += consumed;
-    }
-
-    return messages;
-}
-
-std::vector<ParsedPacket> mcast_parser::parse_snapshot_packet(const char* buffer, std::size_t length) {
-    std::vector<ParsedPacket> result;
+MarketDataHandler::MarketDataHandler(const std::string& snapshots_file, const std::string& trades_file)
+    : last_live_seq_num_(0), last_replay_seq_num_(0), caught_up_(false), 
+      caught_up_printed_(false), packet_count_(0), message_count_(0) {
     
-    if (!buffer || length < sizeof(snapshot_info)) {
-        return result;
+    snapshots_file_.open(snapshots_file, std::ios::out | std::ios::trunc);
+    if (!snapshots_file_.is_open()) {
+        throw std::runtime_error("Cannot open snapshots file: " + snapshots_file);
     }
-
-    std::size_t offset = 0;
-
-    // Step 1: Parse the snapshot_info header
-    if (length - offset < sizeof(snapshot_info)) {
-        return result;
-    }
-
-    // Parse and store snapshot_info
-    std::memcpy(&curr_snap_info, buffer + offset, sizeof(snapshot_info));
+    snapshots_file_ << "Symbol,SeqNum,BidQty,BidPrice,AskQty,AskPrice\n";
+    snapshots_file_.flush();
     
-    // Verify it's actually a SNAPSHOT_INFO message
-    if (curr_snap_info.header.msg_type != MSG_TYPE::SNAPSHOT_INFO) {
-        std::cerr << "Expected SNAPSHOT_INFO message type, got: " 
-                  << static_cast<int>(curr_snap_info.header.msg_type) << std::endl;
-        return result;
+    trades_file_.open(trades_file, std::ios::out | std::ios::trunc);
+    if (!trades_file_.is_open()) {
+        throw std::runtime_error("Cannot open trades file: " + trades_file);
     }
+    trades_file_ << "SeqNum,OrderID,Symbol,AggressorSide,TradeQty,TradePrice,Timestamp\n";
+    trades_file_.flush();
+    
+    std::cout << "CSV files initialized: " << snapshots_file << ", " << trades_file << std::endl;
+}
 
-    offset += curr_snap_info.header.length;
+MarketDataHandler::~MarketDataHandler() {
+    flushFiles();
+    if (snapshots_file_.is_open()) snapshots_file_.close();
+    if (trades_file_.is_open()) trades_file_.close();
+}
 
-    // If this is a NEW snapshot (not continuing a previous one), clear snap_out
-    if (!_is_processing_snap) {
-        snap_out.clear();
+void MarketDataHandler::flushFiles() {
+    if (snapshots_file_.is_open()) {
+        snapshots_file_.flush();
     }
+    if (trades_file_.is_open()) {
+        trades_file_.flush();
+    }
+}
 
-    // Step 2: Parse the rest of the messages (new_order, delete_order, modify_order, trade)
+std::string MarketDataHandler::symbolToString(uint32_t symbol) const {
+    char chars[5] = {0, 0, 0, 0, 0};
+    for (int i = 0; i < 4; ++i) {
+        char c = (symbol >> (i * 8)) & 0xFF;
+        if (c != 0) {
+            chars[i] = c;
+        }
+    }
+    return std::string(chars);
+}
+
+void MarketDataHandler::processPacket(const char* buffer, std::size_t length, bool is_replay) {
+    packet_count_++;
+    std::size_t offset = 0;
+    
     while (offset < length) {
-        std::size_t remaining = length - offset;
+        if (length - offset < sizeof(MDHeader)) {
+            break;
+        }
+        
+        const MDHeader* header = reinterpret_cast<const MDHeader*>(buffer + offset);
+        
+        if (header->magic_number != MAGIC_NUMBER_FROM_BYTES && 
+            header->magic_number != SNAPSHOT_MAGIC_NUMBER) {
+            static int error_count = 0;
+            if (error_count++ < 1) {
+                std::cerr << "Invalid magic number: 0x" << std::hex << header->magic_number 
+                         << std::dec << " (expected: 0x" << std::hex << MAGIC_NUMBER_FROM_BYTES 
+                         << " or 0x" << SNAPSHOT_MAGIC_NUMBER << std::dec << ")" << std::endl;
+                
+                std::cerr << "First 16 bytes: ";
+                for (std::size_t i = 0; i < 16 && i < length; ++i) {
+                    std::cerr << std::hex << std::setw(2) << std::setfill('0') 
+                             << (int)(unsigned char)buffer[i] << " ";
+                }
+                std::cerr << std::dec << std::endl;
+            }
+            break;
+        }
+        
+        if (offset + header->msg_length > length) {
+            std::cerr << "Warning: Incomplete message at end of packet" << std::endl;
+            break;
+        }
+        
+        if (is_replay) {
+            last_replay_seq_num_ = header->seq_num;
+        } else {
+            last_live_seq_num_ = header->seq_num;
+        }
+        
+        processMessage(buffer, offset, header->msg_type, header->seq_num, header->timestamp, is_replay);
+        message_count_++;
+        
+        offset += header->msg_length;
+    }
+}
 
-        // Need at least a header
-        if (remaining < sizeof(md_header)) {
+void MarketDataHandler::processMessage(const char* buffer, std::size_t offset, uint8_t msg_type,
+                                      uint32_t seq_num, uint64_t timestamp, bool is_replay) {
+    
+    switch (msg_type) {
+        case MSG_TYPE_HEARTBEAT:
+            // Nothing to do
+            break;
+            
+        case MSG_TYPE_NEW_ORDER: {
+            struct {
+                uint64_t order_id;
+                uint32_t symbol;
+                uint8_t side;
+                uint32_t quantity;
+                uint32_t price_unsigned;
+            } __attribute__((packed)) *data = 
+                (decltype(data))(buffer + offset + sizeof(MDHeader));
+            
+            int32_t price;
+            std::memcpy(&price, &data->price_unsigned, sizeof(price));
+            
+            auto it = books_.find(data->symbol);
+            if (it == books_.end()) {
+                it = books_.emplace(data->symbol, OrderBook(data->symbol)).first;
+            }
+            it->second.addOrder(data->order_id, data->side, data->quantity, price);
+            break;
+        }
+        
+        case MSG_TYPE_DELETE_ORDER: {
+            uint64_t order_id;
+            std::memcpy(&order_id, buffer + offset + sizeof(MDHeader), sizeof(order_id));
+            
+            for (auto& [_, book] : books_) {
+                book.deleteOrder(order_id);
+            }
+            break;
+        }
+        
+        case MSG_TYPE_MODIFY_ORDER: {
+            struct {
+                uint64_t order_id;
+                uint8_t side;
+                uint32_t quantity;
+                uint32_t price_unsigned;
+            } __attribute__((packed)) *data = 
+                (decltype(data))(buffer + offset + sizeof(MDHeader));
+            
+            int32_t price;
+            std::memcpy(&price, &data->price_unsigned, sizeof(price));
+            
+            for (auto& [_, book] : books_) {
+                book.modifyOrder(data->order_id, data->side, data->quantity, price);
+            }
             break;
         }
 
-        ParsedPacket packet;
-        std::size_t consumed = parse_single_message(buffer + offset, remaining, packet);
-
-        if (consumed == 0) {
-            // Parse error, skip rest of packet
+        case MSG_TYPE_TRADE: {
+            // INDIVIDUAL TRADE MESSAGES - Remove quantity from the resting order
+            struct {
+                uint64_t order_id;
+                uint32_t quantity;
+                uint32_t price_unsigned;
+            } __attribute__((packed)) *data = 
+                (decltype(data))(buffer + offset + sizeof(MDHeader));
+            
+            int32_t price;
+            std::memcpy(&price, &data->price_unsigned, sizeof(price));
+            
+            // Find the order and remove the traded quantity
+            bool found = false;
+            for (auto& [symbol, book] : books_) {
+                // Check bids first (descending price)
+                for (const auto& [bid_price, level] : book.getBids()) {
+                    const auto& orders = level.getOrders();
+                    auto order_it = orders.find(data->order_id);
+                    if (order_it != orders.end()) {
+                        // Found the order on the bid side
+                        uint32_t current_qty = order_it->second;
+                        
+                        if (data->quantity >= current_qty) {
+                            // Fully filled - remove the order
+                            const_cast<OrderBook&>(book).deleteOrder(data->order_id);
+                        } else {
+                            // Partially filled - update quantity
+                            uint32_t new_qty = current_qty - data->quantity;
+                            const_cast<PriceLevel&>(level).modifyOrder(data->order_id, new_qty);
+                        }
+                        found = true;
+                        break;
+                    }
+                }
+                
+                if (!found) {
+                    // Check asks (ascending price)
+                    for (const auto& [ask_price, level] : book.getAsks()) {
+                        const auto& orders = level.getOrders();
+                        auto order_it = orders.find(data->order_id);
+                        if (order_it != orders.end()) {
+                            // Found the order on the ask side
+                            uint32_t current_qty = order_it->second;
+                            
+                            if (data->quantity >= current_qty) {
+                                // Fully filled - remove the order
+                                const_cast<OrderBook&>(book).deleteOrder(data->order_id);
+                            } else {
+                                // Partially filled - update quantity
+                                uint32_t new_qty = current_qty - data->quantity;
+                                const_cast<PriceLevel&>(level).modifyOrder(data->order_id, new_qty);
+                            }
+                            found = true;
+                            break;
+                        }
+                    }
+                }
+                
+                if (found) {
+                    break;
+                }
+            }
+            
+            // DO NOT LOG individual TRADE messages
+            // These are aggregated in TRADE_SUMMARY messages
             break;
         }
 
-        snap_out.push_back(packet);  // Add to snap_out directly
-        offset += consumed;
-    }
-
-    // Step 3: Check if we've reached the last_md_seq_num from snapshot_info
-    uint32_t target_seq_num = curr_snap_info.last_md_seq_num;
-    bool found_target_seq = false;
-
-    for (const auto& msg : snap_out) {
-        if (msg.seq_num == target_seq_num) {
-            found_target_seq = true;
+        case MSG_TYPE_TRADE_SUMMARY: {
+            struct {
+                uint32_t symbol;
+                uint8_t aggressor_side;
+                uint32_t total_quantity;
+                uint32_t last_price_unsigned;
+            } __attribute__((packed)) *data = 
+                (decltype(data))(buffer + offset + sizeof(MDHeader));
+            
+            int32_t last_price;
+            std::memcpy(&last_price, &data->last_price_unsigned, sizeof(last_price));
+            
+            // ONLY log trade summaries from the LIVE feed AFTER catching up
+            // This prevents double-counting from replay feed
+            if (!is_replay && caught_up_) {
+                // Use a unique order ID based on seq_num
+                uint64_t summary_order_id = static_cast<uint64_t>(seq_num);
+                
+                trades_file_ << seq_num << "," << summary_order_id << "," << data->symbol << ","
+                            << static_cast<int>(data->aggressor_side) << ","
+                            << data->total_quantity << "," << last_price << ","
+                            << timestamp << "\n";
+                trades_file_.flush();
+            }
+            break;
+        }
+        
+        case MSG_TYPE_SNAPSHOT_INFO: {
+            struct {
+                uint32_t symbol;
+                uint32_t bid_count;
+                uint32_t ask_count;
+                uint32_t last_md_seq_num;
+            } __attribute__((packed)) *data = 
+                (decltype(data))(buffer + offset + sizeof(MDHeader));
+            
+            auto it = books_.find(data->symbol);
+            if (it == books_.end()) {
+                it = books_.emplace(data->symbol, OrderBook(data->symbol)).first;
+            } else {
+                it->second.clear();
+            }
+            
+            snapshot_targets_[data->symbol] = std::make_pair(data->bid_count, data->ask_count);
+            
+            // Check if caught up
+            if (data->last_md_seq_num <= last_live_seq_num_) {
+                if (!caught_up_) {
+                    caught_up_ = true;
+                    if (!caught_up_printed_) {
+                        caught_up_printed_ = true;
+                        std::cout << "\n✓ Caught up! Replay seq: " << data->last_md_seq_num 
+                                  << ", Live seq: " << last_live_seq_num_ << "\n"
+                                  << "Now processing live market data...\n\n";
+                    }
+                }
+            } else {
+                // Still replaying
+                if (!caught_up_printed_) {
+                    std::cout << "Processing replay... seq: " << data->last_md_seq_num 
+                              << "/" << last_live_seq_num_ << "\r";
+                    std::cout.flush();
+                }
+            }
             break;
         }
     }
-
-    // Step 4: Set processing flag based on whether we found the target sequence
-    if (!found_target_seq) {
-        _is_processing_snap = true;
-    } else {
-        _is_processing_snap = false;
+    
+    // Log BBO for snapshots - using TOTAL QUANTITY (not order counts)
+    // Only log from LIVE feed after catching up
+    if (!is_replay && caught_up_ && msg_type != MSG_TYPE_HEARTBEAT) {
+        for (const auto& [symbol, book] : books_) {
+            auto [bid_qty, bid_price, ask_qty, ask_price] = book.getBestBidAsk();
+            
+            snapshots_file_ << symbol << "," << seq_num << ","
+                           << bid_qty << "," << bid_price << ","
+                           << ask_qty << "," << ask_price << "\n";
+        }
+        // Flush periodically
+        static int flush_counter = 0;
+        if (++flush_counter % 10 == 0) {
+            snapshots_file_.flush();
+        }
     }
-
-    // Return a copy of snap_out
-    result = snap_out;
-    return result;
 }
