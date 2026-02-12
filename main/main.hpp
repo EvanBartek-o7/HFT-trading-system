@@ -5,12 +5,15 @@
 #include <unordered_map>
 #include <cstdint>
 
-class OrderBook;
+void signalHandler(int);
+void displayOrderBook(const OrderBook& book, uint32_t symbol);
 
-void print_usage(const char* program_name);
-void print_all_books(const std::unordered_map<uint32_t, OrderBook*>& books,
-                     uint64_t msg_count,
-                     uint64_t packet_count,
-                     uint32_t seq_num);
+//class OrderBook;
 
-#endif // MAIN_HPP
+// void print_usage(const char* program_name);
+// void print_all_books(const std::unordered_map<uint32_t, OrderBook*>& books,
+//                      uint64_t msg_count,
+//                      uint64_t packet_count,
+//                      uint32_t seq_num);
+
+// #endif // MAIN_HPP
