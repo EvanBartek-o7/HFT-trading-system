@@ -108,6 +108,7 @@ void MarketDataHandler::processMessage(const char* buffer, std::size_t offset, u
             break;
             
         case MSG_TYPE_NEW_ORDER: {
+            // Reads whole message without header
             struct {
                 uint64_t order_id;
                 uint32_t symbol;
@@ -179,10 +180,14 @@ void MarketDataHandler::processMessage(const char* buffer, std::size_t offset, u
                         // Found the order on the bid side
                         uint32_t current_qty = order_it->second;
                         
-                        if (data->quantity >= current_qty) {
+                        if (data->quantity == current_qty) {
                             // Fully filled - remove the order
                             const_cast<OrderBook&>(book).deleteOrder(data->order_id);
-                        } else {
+                        } 
+                        else if (data->quantity > current_qty) {
+                            std::exit(EXIT_FAILURE);
+                        }
+                        else {
                             // Partially filled - update quantity
                             uint32_t new_qty = current_qty - data->quantity;
                             const_cast<PriceLevel&>(level).modifyOrder(data->order_id, new_qty);
@@ -201,7 +206,7 @@ void MarketDataHandler::processMessage(const char* buffer, std::size_t offset, u
                             // Found the order on the ask side
                             uint32_t current_qty = order_it->second;
                             
-                            if (data->quantity >= current_qty) {
+                            if (data->quantity == current_qty) {
                                 // Fully filled - remove the order
                                 const_cast<OrderBook&>(book).deleteOrder(data->order_id);
                             } else {
