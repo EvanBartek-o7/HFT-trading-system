@@ -1,15 +1,9 @@
 #include "network.hpp"
 
-#include <sys/socket.h>
-#include <arpa/inet.h>
-#include <netinet/in.h>
-#include <unistd.h>
-#include <sys/epoll.h>
-#include <fcntl.h>
-
 #include <cstring>
 #include <cstdlib>
 #include <iostream>
+#include <cerrno>
 
 NetworkManager::NetworkManager()
     : epoll_fd_(-1), epoll_ready_(false)
@@ -36,23 +30,29 @@ bool NetworkManager::addMulticast(const char* mcast_ip, const char* mcast_port, 
         return false;
     }
 
-    // Reuse port
+    // Reuse port and address
     int val = 1;
+    if (setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &val, sizeof(int)) < 0) {
+        std::cerr << "Failed to set SO_REUSEADDR: " << strerror(errno) << std::endl;
+        close(fd);
+        return false;
+    }
+    
     if (setsockopt(fd, SOL_SOCKET, SO_REUSEPORT, &val, sizeof(int)) < 0) {
         std::cerr << "Failed to set SO_REUSEPORT: " << strerror(errno) << std::endl;
         close(fd);
         return false;
     }
 
-    // Bind
+    // Bind to INADDR_ANY, not the multicast address
     struct sockaddr_in addr;
     std::memset(&addr, 0, sizeof(addr));
     addr.sin_family = AF_INET;
-    addr.sin_addr.s_addr = inet_addr(mcast_ip);
+    addr.sin_addr.s_addr = htonl(INADDR_ANY);  // IMPORTANT: Bind to INADDR_ANY
     addr.sin_port = htons(std::atoi(mcast_port));
 
     if (bind(fd, (const sockaddr*)&addr, sizeof(addr)) < 0) {
-        std::cerr << "Failed to bind " << mcast_ip << ":" << mcast_port << ": " << strerror(errno) << std::endl;
+        std::cerr << "Failed to bind port " << mcast_port << ": " << strerror(errno) << std::endl;
         close(fd);
         return false;
     }
@@ -68,6 +68,7 @@ bool NetworkManager::addMulticast(const char* mcast_ip, const char* mcast_port, 
         return false;
     }
 
+    std::cout << "Joined multicast " << mcast_ip << ":" << mcast_port << " on interface " << local_ip << std::endl;
     sockets_.push_back(fd);
     return true;
 }
@@ -101,7 +102,6 @@ bool NetworkManager::setupEpoll() {
     return true;
 }
 
-// In network.cpp - modify the poll function
 ssize_t NetworkManager::poll(char* buf, std::size_t max_len, int& out_fd) {
     if (!epoll_ready_) {
         out_fd = -1;
@@ -135,7 +135,7 @@ ssize_t NetworkManager::poll(char* buf, std::size_t max_len, int& out_fd) {
             return bytes;
         }
 
-        if (bytes < 0 && errno != EAGAIN) {
+        if (bytes < 0 && errno != EAGAIN && errno != EWOULDBLOCK) {
             std::cerr << "Read error: " << strerror(errno) << std::endl;
         }
     }

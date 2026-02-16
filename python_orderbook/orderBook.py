@@ -282,14 +282,48 @@ class MarketDataHandler:
                 book.modify_order(order_id, side, quantity, price)
         
         elif msg_type == MSG_TYPE_TRADE:
+            
             # Parse: header(23) + order_id(8) + quantity(4) + price(4)
             data = struct.unpack_from('<QII', buffer, offset + 23)
             order_id, quantity, price = data
             price = struct.unpack('<i', struct.pack('<I', price))[0]  # Convert to signed
             
+            # FIX: Remove the traded quantity from the order book
+            found = False
+            for book in self.books.values():
+                if order_id in book.order_locations:
+                    # This is the resting order that got traded against
+                    side, _ = book.order_locations[order_id]
+                    
+                    # Check if we need to partially fill or fully fill
+                    if side == SIDE_BUY:
+                        # Find the price level
+                        price_levels = book.bids
+                    else:
+                        price_levels = book.asks
+                    
+                    # Get the price for this order
+                    order_price = book.order_locations[order_id][1]
+                    
+                    if order_price in price_levels:
+                        level = price_levels[order_price]
+                        
+                        # Reduce the quantity
+                        if order_id in level.orders:
+                            current_qty = level.orders[order_id]
+                            new_qty = current_qty - quantity
+                            
+                            if new_qty <= 0:
+                                # Fully filled - remove the order
+                                book.delete_order(order_id)
+                            else:
+                                # Partially filled - update quantity
+                                level.modify_order(order_id, new_qty)
+                            
+                            found = True
+                            break
             # Don't log individual TRADE messages - they're aggregated in TRADE_SUMMARY
             # This prevents double-counting
-            pass
         
         elif msg_type == MSG_TYPE_TRADE_SUMMARY:
             # Parse: header(23) + symbol(4) + aggressor_side(1) + total_quantity(4) + last_price(4)

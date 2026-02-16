@@ -59,8 +59,8 @@ $(BUILD_DIR)/plo.o: $(CLASSES_DIR)/plo.cpp $(CLASSES_DIR)/plo.hpp $(CLASSES_DIR)
 # --------------------
 # multicast parser
 # --------------------
-$(BUILD_DIR)/mcast_parser.o: $(PARSER_DIR)/mcast_parser.cpp $(PARSER_DIR)/mcast_parser.hpp | $(BUILD_DIR)
-	$(CXX) $(CXXFLAGS) -I$(CLASSES_DIR) -c -o $@ $(PARSER_DIR)/mcast_parser.cpp
+$(BUILD_DIR)/mcast_parser.o: $(PARSER_DIR)/mcast_parser.cpp $(PARSER_DIR)/mcast_parser.hpp $(ORDERBOOK_DIR)/orderBook.hpp $(CLASSES_DIR)/types.hpp | $(BUILD_DIR)
+	$(CXX) $(CXXFLAGS) -I$(CLASSES_DIR) -I$(ORDERBOOK_DIR) -c -o $@ $(PARSER_DIR)/mcast_parser.cpp
 
 # --------------------
 # network

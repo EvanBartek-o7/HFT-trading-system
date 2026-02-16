@@ -1,73 +1,40 @@
-#pragma once
 #ifndef ORDERBOOK_HPP
 #define ORDERBOOK_HPP
 
-#include <queue>
-#include <unordered_map>
-#include <vector>
-#include <algorithm>
-#include <cstdint>
-#include <cstdio>
-
 #include "plo.hpp"
-#include "dgram.hpp"
-#include "types.hpp"
+#include <map>
+#include <unordered_map>
+#include <tuple>
+#include <cstdint>
+#include <cstddef>
+#include <functional>
 
-// Error codes
-constexpr int OB_SUCCESS = 0;
-constexpr int OB_ERR_ORDER_NOT_FOUND = 1;
-constexpr int OB_ERR_PRICE_LEVEL_NOT_FOUND = 2;
-constexpr int OB_ERR_UNKNOWN_MSG_TYPE = -1;
-constexpr int OB_ERR_INVALID_SIDE = -2;
-constexpr int OB_ERR_DUPLICATE_ORDER = -3;
-
-struct Order {
-    OrderId  order_id;
-    Symbol   symbol;
-    Price    price;
-    Quantity quantity;
-    bool     is_bid;
-    bool     is_deleted = false;
-};
+// Side constants
+constexpr int SIDE_BUY = 1;
+constexpr int SIDE_SELL = 2;
 
 class OrderBook {
 public:
-    struct BidComparator {
-        bool operator()(PriceLevel* a, PriceLevel* b) const {
-            return a->price < b->price;
-        }
-    };
-
-    struct AskComparator {
-        bool operator()(PriceLevel* a, PriceLevel* b) const {
-            return a->price > b->price;
-        }
-    };
-
-    std::priority_queue<PriceLevel*, std::vector<PriceLevel*>, BidComparator> maxBidHeap;
-    std::priority_queue<PriceLevel*, std::vector<PriceLevel*>, AskComparator> minAskHeap;
-    std::unordered_map<OrderId, Order> orderIdToOrderMap;
-    std::unordered_map<Price, PriceLevel*> priceToPLOMap;
-
-    OrderBook();
-    ~OrderBook();
-
-    // Handlers for each message type
-    int handleNewOrder(const new_order& msg);
-    int handleDeleteOrder(const delete_order& msg);
-    int handleModifyOrder(const modify_order& msg);
-    int handleTrade(const trade& msg);
-
-    PriceLevel* getBestBid();
-    PriceLevel* getBestAsk();
-    int32_t getSpread();
-    void printBook() const;
+    explicit OrderBook(uint32_t symbol);
+    
+    void addOrder(uint64_t order_id, int side, uint32_t quantity, int32_t price);
+    void deleteOrder(uint64_t order_id);
+    void modifyOrder(uint64_t order_id, int side, uint32_t quantity, int32_t price);
+    
+    std::tuple<uint32_t, int32_t, uint32_t, int32_t> getBestBidAsk() const;
     void clear();
+    std::size_t getTotalOrders() const;
+    std::size_t getPriceLevels() const;
+    
+    uint32_t getSymbol() const { return symbol_; }
+    const std::map<int32_t, PriceLevel, std::greater<int32_t>>& getBids() const { return bids_; }
+    const std::map<int32_t, PriceLevel, std::less<int32_t>>& getAsks() const { return asks_; }
 
 private:
-    void cleanBidHeap();
-    void cleanAskHeap();
-    void removePriceLevel(Price price);
+    uint32_t symbol_;
+    std::map<int32_t, PriceLevel, std::greater<int32_t>> bids_;  // descending price
+    std::map<int32_t, PriceLevel, std::less<int32_t>> asks_;     // ascending price
+    std::unordered_map<uint64_t, std::pair<int, int32_t>> order_locations_;  // order_id -> (side, price)
 };
 
 #endif // ORDERBOOK_HPP
