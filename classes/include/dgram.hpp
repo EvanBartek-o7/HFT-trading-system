@@ -7,10 +7,10 @@
 #include <algorithm>
 #include "types.hpp"
 
-extern const std::string GO_IRISH;
+constexpr uint8_t MAGIC_BYTES[8] = {'G', 'O', 'I', 'R', 'I', 'S', 'H', '!'};
 extern const uint64_t MAGIC_NUMBER;
 
-extern const std::string SNAPSHOT;
+constexpr uint8_t SNAPSHOT_MAGIC_BYTES[8] = {'S', 'N', 'A', 'P', 'S', 'H', 'O', 'T'};
 extern const uint64_t SNAPSHOT_MAGIC_NUMBER;
 
 enum class MSG_TYPE : uint8_t {
