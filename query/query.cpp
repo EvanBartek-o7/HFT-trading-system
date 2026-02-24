@@ -18,7 +18,7 @@ void print_usage(const char* program_name) {
 }
 
 int query_volume(uint32_t target_symbol, uint32_t start_seq, uint32_t end_seq) {
-    std::string trades_file = "./data/trades.csv";
+    std::string trades_file = "../data/trades.csv";
 
     if (start_seq > end_seq) {
         std::cerr << "Error: start_seq must be <= end_seq" << std::endl;
@@ -117,7 +117,7 @@ int query_volume(uint32_t target_symbol, uint32_t start_seq, uint32_t end_seq) {
 }
 
 int query_bbo(uint32_t target_symbol, uint32_t target_seq) {
-    std::string snapshots_file = "./data/snapshots.csv";
+    std::string snapshots_file = "../data/snapshots.csv";
 
     std::ifstream file(snapshots_file);
     if (!file.is_open()) {

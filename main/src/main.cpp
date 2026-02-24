@@ -67,14 +67,14 @@ int main(int argc, char* argv[]) {
     signal(SIGTERM, signalHandler);
     
     // Create output directory
-    if (mkdir("data", 0755) != 0 && errno != EEXIST) {
+    if (mkdir("../data", 0755) != 0 && errno != EEXIST) {
         std::cerr << "Failed to create data directory: " << strerror(errno) << std::endl;
         return 1;
     }
     
     // Clear existing CSV files
-    const std::string snapshots_path = "query/data/snapshots.csv";
-    const std::string trades_path = "query/data/trades.csv";
+    const std::string snapshots_path = "../data/snapshots.csv";
+    const std::string trades_path = "../data/trades.csv";
     
     if (access(snapshots_path.c_str(), F_OK) == 0) {
         if (unlink(snapshots_path.c_str()) != 0) {
