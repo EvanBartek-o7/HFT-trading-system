@@ -1,13 +1,14 @@
 #ifndef ORDERBOOK_HPP
 #define ORDERBOOK_HPP
 
-#include "plo.hpp"
 #include <map>
 #include <unordered_map>
 #include <tuple>
 #include <cstdint>
 #include <cstddef>
 #include <functional>
+#include "plo.hpp"
+#include "types.hpp"
 
 // Side constants
 constexpr int SIDE_BUY = 1;

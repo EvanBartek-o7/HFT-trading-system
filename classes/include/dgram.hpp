@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <string>
 #include <algorithm>
+#include "types.hpp"
 
 extern const std::string GO_IRISH;
 extern const uint64_t MAGIC_NUMBER;

@@ -4,6 +4,7 @@
 #include <unordered_map>
 #include <cstdint>
 #include <cstddef>  // for size_t
+#include "types.hpp"
 
 class PriceLevel {
 public:

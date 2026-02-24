@@ -4,6 +4,17 @@
 
 #include <unordered_map>
 #include <cstdint>
+#include <iostream>
+#include <iomanip>
+#include <csignal>
+#include <cstring>
+#include <sys/stat.h>
+#include <unistd.h>
+#include <cerrno>
+#include "network.hpp"
+#include "data_handler.hpp"
+#include "fileWriter.hpp"
+#include "types.hpp"
 
 void signalHandler(int);
 void displayOrderBook(const OrderBook& book, uint32_t symbol);
@@ -16,4 +27,4 @@ void displayOrderBook(const OrderBook& book, uint32_t symbol);
 //                      uint64_t packet_count,
 //                      uint32_t seq_num);
 
-// #endif // MAIN_HPP
+#endif // MAIN_HPP

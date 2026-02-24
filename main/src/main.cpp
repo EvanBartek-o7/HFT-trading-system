@@ -1,13 +1,4 @@
-#include "network.hpp"
-#include "data_handler.hpp"
-
-#include <iostream>
-#include <iomanip>
-#include <csignal>
-#include <cstring>
-#include <sys/stat.h>
-#include <unistd.h>
-#include <cerrno>
+#include "main.hpp"
 
 // Global flag for graceful shutdown
 volatile sig_atomic_t running = 1;
