@@ -1,21 +1,21 @@
 # OS-generated files
-.DS_Store
+**/.DS_Store
 # Compiled/build files
-*.o
-*.obj
-*.pyc
-*.class
-*.exe
-*.dll
-*.lib
+**/*.o
+**/*.obj
+**/*.pyc
+**/*.class
+**/*.exe
+**/*.dll
+**/*.lib
 # Temporary/log files
-*.log
-*.temp
-*.tmp
-*.csv
+**/*.log
+**/*.temp
+**/*.tmp
+**/*.csv
 # Dependency directories
-target/
-build/
+**/target/
+**/build/
 # Editor/IDE-specific files and directories
-.vscode/
-*.swp
+**/.vscode/
+**/*.swp
