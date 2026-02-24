@@ -29,57 +29,57 @@ enum class SIDE : uint8_t {
 };
 
 struct md_header {
-    uint64_t magic_number;
+    MagicNum magic_number;
     uint16_t length;
-    uint32_t seq_num;
+    SeqNum seq_num;
     uint64_t timestamp;
     MSG_TYPE msg_type;
 } __attribute__((packed));
 
 struct new_order {
     md_header header;
-    uint64_t order_id;
-    uint32_t symbol;
+    OrderId order_id;
+    Symbol symbol;
     SIDE side;
-    uint32_t quantity;
-    int32_t price;
+    Quantity quantity;
+    Price price;
     uint8_t flags;
 } __attribute__((packed));
 
 struct delete_order {
     md_header header;
-    uint64_t order_id;
+    OrderId order_id;
 } __attribute__((packed));
 
 struct modify_order {
     md_header header;
-    uint64_t order_id;
+    OrderId order_id;
     SIDE side;
-    uint32_t quantity;
-    int32_t price;
+    Quantity quantity;
+    Price price;
 } __attribute__((packed));
 
 struct trade {
     md_header header;
-    uint64_t order_id;
-    uint32_t quantity;
-    int32_t price;
+    OrderId order_id;
+    Quantity quantity;
+    Price price;
 } __attribute__((packed));
 
 struct trade_summary {
     md_header header;
-    uint32_t symbol;
+    Symbol symbol;
     SIDE aggressor_side;
-    uint32_t total_quantity;
-    int32_t last_price;
+    Quantity total_quantity;
+    Price last_price;
 } __attribute__((packed));
 
 struct snapshot_info {
     md_header header;
-    uint32_t symbol;
-    uint32_t bid_count;
-    uint32_t ask_count;
-    uint32_t last_md_seq_num;
+    Symbol symbol;
+    Quantity bid_count;
+    Quantity ask_count;
+    SeqNum last_md_seq_num;
 } __attribute__((packed));
 
 static const uint16_t MAX_MSG_SIZE = std::max(sizeof(new_order), 

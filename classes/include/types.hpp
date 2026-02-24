@@ -36,12 +36,16 @@ struct PriceTag {};
 struct QuantityTag {};
 struct OrderIdTag {};
 struct SymbolTag {};
+struct SeqNumTag {};
+struct MagicNumTag {};
 
 // Strong types
 using Price = StrongType<int32_t, PriceTag>;
 using Quantity = StrongType<uint32_t, QuantityTag>;
 using OrderId = StrongType<uint64_t, OrderIdTag>;
 using Symbol = StrongType<uint32_t, SymbolTag>;
+using SeqNum = StrongType<uint32_t, struct SeqNumTag>;
+using MagicNum = StrongType<uint64_t, struct MagicNumTag>;
 
 // Hash support for use in unordered_map
 namespace std {
