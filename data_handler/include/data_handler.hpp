@@ -1,5 +1,5 @@
-#ifndef MCAST_PARSER_HPP
-#define MCAST_PARSER_HPP
+#ifndef DATA_HANDLER_HPP
+#define DATA_HANDLER_HPP
 
 #include "orderBook.hpp"
 #include <fstream>

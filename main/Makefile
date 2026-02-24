@@ -3,7 +3,7 @@ CXXFLAGS := -std=c++17 -Wall -Wextra -Wpedantic -g
 LDFLAGS :=
 
 CLASSES_DIR := ../classes
-PARSER_DIR := ../mcast_parser
+PARSER_DIR := ../data_handler
 ORDERBOOK_DIR := ../orderBook
 NETWORK_DIR := ../network
 FILEWRITER_DIR := fileWriter
@@ -19,7 +19,7 @@ OBJS := \
 	$(BUILD_DIR)/main.o \
 	$(BUILD_DIR)/orderBook.o \
 	$(BUILD_DIR)/plo.o \
-	$(BUILD_DIR)/mcast_parser.o \
+	$(BUILD_DIR)/data_handler.o \
 	$(BUILD_DIR)/network.o \
 	$(BUILD_DIR)/fileWriter.o
 
@@ -59,8 +59,8 @@ $(BUILD_DIR)/plo.o: $(CLASSES_DIR)/plo.cpp $(CLASSES_DIR)/plo.hpp $(CLASSES_DIR)
 # --------------------
 # multicast parser
 # --------------------
-$(BUILD_DIR)/mcast_parser.o: $(PARSER_DIR)/mcast_parser.cpp $(PARSER_DIR)/mcast_parser.hpp $(ORDERBOOK_DIR)/orderBook.hpp $(CLASSES_DIR)/types.hpp | $(BUILD_DIR)
-	$(CXX) $(CXXFLAGS) -I$(CLASSES_DIR) -I$(ORDERBOOK_DIR) -c -o $@ $(PARSER_DIR)/mcast_parser.cpp
+$(BUILD_DIR)/data_handler.o: $(PARSER_DIR)/data_handler.cpp $(PARSER_DIR)/data_handler.hpp $(ORDERBOOK_DIR)/orderBook.hpp $(CLASSES_DIR)/types.hpp | $(BUILD_DIR)
+	$(CXX) $(CXXFLAGS) -I$(CLASSES_DIR) -I$(ORDERBOOK_DIR) -c -o $@ $(PARSER_DIR)/data_handler.cpp
 
 # --------------------
 # network
