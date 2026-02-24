@@ -2,10 +2,10 @@
 #include <algorithm>
 #include <stdexcept>
 
-OrderBook::OrderBook(uint32_t symbol) : symbol_(symbol) {}
+OrderBook::OrderBook(Symbol symbol) : symbol_(symbol) {}
 
-void OrderBook::addOrder(uint64_t order_id, int side, uint32_t quantity, int32_t price) {
-    if (quantity == 0) {
+void OrderBook::addOrder(OrderId order_id, SIDE side, Quantity quantity, Price price) {
+    if (quantity.raw() == 0) {
         throw std::invalid_argument("Invalid quantity: 0");
     }
     
@@ -18,7 +18,7 @@ void OrderBook::addOrder(uint64_t order_id, int side, uint32_t quantity, int32_t
     
     order_locations_[order_id] = std::make_pair(side, price);
     
-    if (side == SIDE_BUY) {
+    if (side == SIDE::BUY) {
         auto it = bids_.find(price);
         if (it == bids_.end()) {
             it = bids_.emplace(price, PriceLevel(price)).first;
@@ -33,7 +33,7 @@ void OrderBook::addOrder(uint64_t order_id, int side, uint32_t quantity, int32_t
     }
 }
 
-void OrderBook::deleteOrder(uint64_t order_id) {
+void OrderBook::deleteOrder(OrderId order_id) {
     auto loc_it = order_locations_.find(order_id);
     if (loc_it == order_locations_.end()) {
         // Order doesn't exist, ignore
@@ -41,10 +41,10 @@ void OrderBook::deleteOrder(uint64_t order_id) {
         return;
     }
     
-    int side = loc_it->second.first;
-    int32_t price = loc_it->second.second;
+    SIDE side = loc_it->second.first;
+    Price price = loc_it->second.second;
     
-    if (side == SIDE_BUY) {
+    if (side == SIDE::BUY) {
         auto book_it = bids_.find(price);
         if (book_it != bids_.end()) {
             book_it->second.removeOrder(order_id);
@@ -65,8 +65,8 @@ void OrderBook::deleteOrder(uint64_t order_id) {
     order_locations_.erase(loc_it);
 }
 
-void OrderBook::modifyOrder(uint64_t order_id, int side, uint32_t quantity, int32_t price) {
-    if (quantity == 0) {
+void OrderBook::modifyOrder(OrderId order_id, SIDE side, Quantity quantity, Price price) {
+    if (quantity.raw() == 0) {
         throw std::invalid_argument("Invalid quantity: 0");
     }
     
@@ -77,8 +77,8 @@ void OrderBook::modifyOrder(uint64_t order_id, int side, uint32_t quantity, int3
         throw std::invalid_argument("Modify: Order ID not found");
     }
     
-    int old_side = loc_it->second.first;
-    int32_t old_price = loc_it->second.second;
+    SIDE old_side = loc_it->second.first;
+    Price old_price = loc_it->second.second;
     
     // If side or price changed, delete and re-add
     if (old_side != side || old_price != price) {
@@ -88,7 +88,7 @@ void OrderBook::modifyOrder(uint64_t order_id, int side, uint32_t quantity, int3
     }
     
     // Same price and side - just modify quantity
-    if (side == SIDE_BUY) {
+    if (side == SIDE::BUY) {
         auto it = bids_.find(price);
         if (it != bids_.end()) {
             it->second.modifyOrder(order_id, quantity);
@@ -101,9 +101,9 @@ void OrderBook::modifyOrder(uint64_t order_id, int side, uint32_t quantity, int3
     }
 }
 
-std::tuple<uint32_t, int32_t, uint32_t, int32_t> OrderBook::getBestBidAsk() const {
-    uint32_t bid_qty = 0, ask_qty = 0;
-    int32_t bid_price = 0, ask_price = 0;
+std::tuple<Quantity, Price, Quantity, Price> OrderBook::getBestBidAsk() const {
+    Quantity bid_qty{0}, ask_qty{0};
+    Price bid_price{0}, ask_price{0};
     
     if (!bids_.empty()) {
         const auto& best_bid = bids_.begin();

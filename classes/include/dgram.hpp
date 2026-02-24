@@ -29,7 +29,7 @@ enum class SIDE : uint8_t {
 };
 
 struct md_header {
-    MagicNum magic_number;
+    uint64_t magic_number;
     uint16_t length;
     SeqNum seq_num;
     uint64_t timestamp;

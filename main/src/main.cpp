@@ -7,7 +7,7 @@ void signalHandler(int) {
     running = 0;
 }
 
-void displayOrderBook(const OrderBook& book, uint32_t symbol) {
+void displayOrderBook(const OrderBook& book, Symbol symbol) {
     std::cout << "\n" << std::string(50, '=') << "\n";
     std::cout << ">>> SYMBOL: " << symbol << " <<<\n";
     std::cout << "=== ORDER BOOK ===\n";

@@ -9,6 +9,8 @@
 #include <cstddef>
 #include <iostream>
 #include <iomanip>
+#include "dgram.hpp"
+#include "types.hpp"
 
 // Message type constants
 constexpr uint8_t MSG_TYPE_HEARTBEAT = 0;
@@ -20,7 +22,6 @@ constexpr uint8_t MSG_TYPE_TRADE_SUMMARY = 5;
 constexpr uint8_t MSG_TYPE_SNAPSHOT_INFO = 6;
 
 // Magic numbers - match the actual wire format
-constexpr uint8_t MAGIC_BYTES[8] = {'G', 'O', 'I', 'R', 'I', 'S', 'H', '!'};
 constexpr uint64_t MAGIC_NUMBER_FROM_BYTES = 
     (static_cast<uint64_t>(MAGIC_BYTES[0]) << 0) |
     (static_cast<uint64_t>(MAGIC_BYTES[1]) << 8) |
@@ -31,28 +32,6 @@ constexpr uint64_t MAGIC_NUMBER_FROM_BYTES =
     (static_cast<uint64_t>(MAGIC_BYTES[6]) << 48) |
     (static_cast<uint64_t>(MAGIC_BYTES[7]) << 56);
 
-// SNAPSHOT magic: "SNAPSHOT" in ASCII
-constexpr uint8_t SNAPSHOT_MAGIC_BYTES[8] = {'S', 'N', 'A', 'P', 'S', 'H', 'O', 'T'};
-constexpr uint64_t SNAPSHOT_MAGIC_NUMBER = 
-    (static_cast<uint64_t>(SNAPSHOT_MAGIC_BYTES[0]) << 0) |
-    (static_cast<uint64_t>(SNAPSHOT_MAGIC_BYTES[1]) << 8) |
-    (static_cast<uint64_t>(SNAPSHOT_MAGIC_BYTES[2]) << 16) |
-    (static_cast<uint64_t>(SNAPSHOT_MAGIC_BYTES[3]) << 24) |
-    (static_cast<uint64_t>(SNAPSHOT_MAGIC_BYTES[4]) << 32) |
-    (static_cast<uint64_t>(SNAPSHOT_MAGIC_BYTES[5]) << 40) |
-    (static_cast<uint64_t>(SNAPSHOT_MAGIC_BYTES[6]) << 48) |
-    (static_cast<uint64_t>(SNAPSHOT_MAGIC_BYTES[7]) << 56);
-
-// Header structure
-#pragma pack(push, 1)
-struct MDHeader {
-    uint64_t magic_number;
-    uint16_t msg_length;
-    uint32_t seq_num;
-    uint64_t timestamp;
-    uint8_t msg_type;
-};
-#pragma pack(pop)
 
 class MarketDataHandler {
 public:
@@ -60,25 +39,23 @@ public:
     ~MarketDataHandler();
     
     void processPacket(const char* buffer, std::size_t length, bool is_replay);
-    void processMessage(const char* buffer, std::size_t offset, uint8_t msg_type, 
-                       uint32_t seq_num, uint64_t timestamp, bool is_replay);
-    
-    std::string symbolToString(uint32_t symbol) const;
+    void processMessage(const char* buffer, std::size_t offset, MSG_TYPE msg_type, 
+                       SeqNum seq_num, uint64_t timestamp, bool is_replay);
     void flushFiles();
     
     uint64_t getPacketCount() const { return packet_count_; }
     uint64_t getMessageCount() const { return message_count_; }
-    uint32_t getLastLiveSeqNum() const { return last_live_seq_num_; }
+    SeqNum getLastLiveSeqNum() const { return last_live_seq_num_; }
     bool isCaughtUp() const { return caught_up_; }
     
-    const std::unordered_map<uint32_t, OrderBook>& getBooks() const { return books_; }
+    const std::unordered_map<Symbol, OrderBook>& getBooks() const { return books_; }
 
 private:
-    std::unordered_map<uint32_t, OrderBook> books_;
-    std::unordered_map<uint32_t, std::pair<uint32_t, uint32_t>> snapshot_targets_;
+    std::unordered_map<Symbol, OrderBook> books_;
+    std::unordered_map<Symbol, std::pair<Quantity, Quantity>> snapshot_targets_;
     
-    uint32_t last_live_seq_num_;
-    uint32_t last_replay_seq_num_;
+    SeqNum last_live_seq_num_;
+    SeqNum last_replay_seq_num_;
     bool caught_up_;
     bool caught_up_printed_;
     

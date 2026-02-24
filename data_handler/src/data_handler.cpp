@@ -41,27 +41,16 @@ void MarketDataHandler::flushFiles() {
     }
 }
 
-std::string MarketDataHandler::symbolToString(uint32_t symbol) const {
-    char chars[5] = {0, 0, 0, 0, 0};
-    for (int i = 0; i < 4; ++i) {
-        char c = (symbol >> (i * 8)) & 0xFF;
-        if (c != 0) {
-            chars[i] = c;
-        }
-    }
-    return std::string(chars);
-}
-
 void MarketDataHandler::processPacket(const char* buffer, std::size_t length, bool is_replay) {
     packet_count_++;
     std::size_t offset = 0;
     
     while (offset < length) {
-        if (length - offset < sizeof(MDHeader)) {
+        if (length - offset < sizeof(md_header)) {
             break;
         }
         
-        const MDHeader* header = reinterpret_cast<const MDHeader*>(buffer + offset);
+        const md_header* header = reinterpret_cast<const md_header*>(buffer + offset);
         
         if (header->magic_number != MAGIC_NUMBER_FROM_BYTES && 
             header->magic_number != SNAPSHOT_MAGIC_NUMBER) {
@@ -81,7 +70,7 @@ void MarketDataHandler::processPacket(const char* buffer, std::size_t length, bo
             break;
         }
         
-        if (offset + header->msg_length > length) {
+        if (offset + header->length > length) {
             std::cerr << "Warning: Incomplete message at end of packet" << std::endl;
             break;
         }
@@ -95,79 +84,50 @@ void MarketDataHandler::processPacket(const char* buffer, std::size_t length, bo
         processMessage(buffer, offset, header->msg_type, header->seq_num, header->timestamp, is_replay);
         message_count_++;
         
-        offset += header->msg_length;
+        offset += header->length;
     }
 }
 
-void MarketDataHandler::processMessage(const char* buffer, std::size_t offset, uint8_t msg_type,
-                                      uint32_t seq_num, uint64_t timestamp, bool is_replay) {
+void MarketDataHandler::processMessage(const char* buffer, std::size_t offset, MSG_TYPE msg_type,
+                                      SeqNum seq_num, uint64_t timestamp, bool is_replay) {
     
     switch (msg_type) {
-        case MSG_TYPE_HEARTBEAT:
+        case MSG_TYPE::HEARTBEAT:
             // Nothing to do
             break;
             
-        case MSG_TYPE_NEW_ORDER: {
-            // Reads whole message without header
-            struct {
-                uint64_t order_id;
-                uint32_t symbol;
-                uint8_t side;
-                uint32_t quantity;
-                uint32_t price_unsigned;
-            } __attribute__((packed)) *data = 
-                (decltype(data))(buffer + offset + sizeof(MDHeader));
-            
-            int32_t price;
-            std::memcpy(&price, &data->price_unsigned, sizeof(price));
+        case MSG_TYPE::NEW_ORDER: {
+            const new_order* data = reinterpret_cast<const new_order*>(buffer + offset);
             
             auto it = books_.find(data->symbol);
             if (it == books_.end()) {
                 it = books_.emplace(data->symbol, OrderBook(data->symbol)).first;
             }
-            it->second.addOrder(data->order_id, data->side, data->quantity, price);
+            it->second.addOrder(data->order_id, data->side, data->quantity, data->price);
             break;
         }
-        
-        case MSG_TYPE_DELETE_ORDER: {
-            uint64_t order_id;
-            std::memcpy(&order_id, buffer + offset + sizeof(MDHeader), sizeof(order_id));
+        case MSG_TYPE::DELETE_ORDER: {
+            const delete_order* data = reinterpret_cast<const delete_order*>(buffer + offset);
+
             
             for (auto& [_, book] : books_) {
-                book.deleteOrder(order_id);
+                book.deleteOrder(data->order_id);
             }
             break;
         }
         
-        case MSG_TYPE_MODIFY_ORDER: {
-            struct {
-                uint64_t order_id;
-                uint8_t side;
-                uint32_t quantity;
-                uint32_t price_unsigned;
-            } __attribute__((packed)) *data = 
-                (decltype(data))(buffer + offset + sizeof(MDHeader));
-            
-            int32_t price;
-            std::memcpy(&price, &data->price_unsigned, sizeof(price));
+        case MSG_TYPE::MODIFY_ORDER: {
+            const modify_order* data = reinterpret_cast<const modify_order*>(buffer + offset);
             
             for (auto& [_, book] : books_) {
-                book.modifyOrder(data->order_id, data->side, data->quantity, price);
+                book.modifyOrder(data->order_id, data->side, data->quantity, data->price);
             }
             break;
         }
 
-        case MSG_TYPE_TRADE: {
+        case MSG_TYPE::TRADE: {
             // INDIVIDUAL TRADE MESSAGES - Remove quantity from the resting order
-            struct {
-                uint64_t order_id;
-                uint32_t quantity;
-                uint32_t price_unsigned;
-            } __attribute__((packed)) *data = 
-                (decltype(data))(buffer + offset + sizeof(MDHeader));
-            
-            int32_t price;
-            std::memcpy(&price, &data->price_unsigned, sizeof(price));
+            const trade* data = reinterpret_cast<const trade*>(buffer + offset);
             
             // Find the order and remove the traded quantity
             bool found = false;
@@ -178,7 +138,7 @@ void MarketDataHandler::processMessage(const char* buffer, std::size_t offset, u
                     auto order_it = orders.find(data->order_id);
                     if (order_it != orders.end()) {
                         // Found the order on the bid side
-                        uint32_t current_qty = order_it->second;
+                        Quantity current_qty = order_it->second;
                         
                         if (data->quantity == current_qty) {
                             // Fully filled - remove the order
@@ -189,7 +149,7 @@ void MarketDataHandler::processMessage(const char* buffer, std::size_t offset, u
                         }
                         else {
                             // Partially filled - update quantity
-                            uint32_t new_qty = current_qty - data->quantity;
+                            Quantity new_qty = current_qty - data->quantity;
                             const_cast<PriceLevel&>(level).modifyOrder(data->order_id, new_qty);
                         }
                         found = true;
@@ -204,14 +164,14 @@ void MarketDataHandler::processMessage(const char* buffer, std::size_t offset, u
                         auto order_it = orders.find(data->order_id);
                         if (order_it != orders.end()) {
                             // Found the order on the ask side
-                            uint32_t current_qty = order_it->second;
+                            Quantity current_qty = order_it->second;
                             
                             if (data->quantity == current_qty) {
                                 // Fully filled - remove the order
                                 const_cast<OrderBook&>(book).deleteOrder(data->order_id);
                             } else {
                                 // Partially filled - update quantity
-                                uint32_t new_qty = current_qty - data->quantity;
+                                Quantity new_qty = current_qty - data->quantity;
                                 const_cast<PriceLevel&>(level).modifyOrder(data->order_id, new_qty);
                             }
                             found = true;
@@ -230,45 +190,30 @@ void MarketDataHandler::processMessage(const char* buffer, std::size_t offset, u
             break;
         }
 
-        case MSG_TYPE_TRADE_SUMMARY: {
-            struct {
-                uint32_t symbol;
-                uint8_t aggressor_side;
-                uint32_t total_quantity;
-                uint32_t last_price_unsigned;
-            } __attribute__((packed)) *data = 
-                (decltype(data))(buffer + offset + sizeof(MDHeader));
-            
-            int32_t last_price;
-            std::memcpy(&last_price, &data->last_price_unsigned, sizeof(last_price));
+        case MSG_TYPE::TRADE_SUMMARY: {
+            const trade_summary* data = reinterpret_cast<const trade_summary*>(buffer + offset);
             
             // ONLY log trade summaries from the LIVE feed AFTER catching up
             // This prevents double-counting from replay feed
             if (!is_replay && caught_up_) {
                 // Use a unique order ID based on seq_num
-                uint64_t summary_order_id = static_cast<uint64_t>(seq_num);
+                SeqNum summary_order_id = seq_num;
                 
                 trades_file_ << seq_num << "," << summary_order_id << "," << data->symbol << ","
                             << static_cast<int>(data->aggressor_side) << ","
-                            << data->total_quantity << "," << last_price << ","
+                            << data->total_quantity << "," << data->last_price << ","
                             << timestamp << "\n";
                 trades_file_.flush();
             }
             break;
         }
         
-        case MSG_TYPE_SNAPSHOT_INFO: {
-            struct {
-                uint32_t symbol;
-                uint32_t bid_count;
-                uint32_t ask_count;
-                uint32_t last_md_seq_num;
-            } __attribute__((packed)) *data = 
-                (decltype(data))(buffer + offset + sizeof(MDHeader));
+        case MSG_TYPE::SNAPSHOT_INFO: {
+            const snapshot_info* data = reinterpret_cast<const snapshot_info*>(buffer + offset);
             
-            auto it = books_.find(data->symbol);
+            auto it = books_.find(Symbol(data->symbol));
             if (it == books_.end()) {
-                it = books_.emplace(data->symbol, OrderBook(data->symbol)).first;
+                it = books_.emplace(Symbol(data->symbol), OrderBook(Symbol(data->symbol))).first;
             } else {
                 it->second.clear();
             }
@@ -300,7 +245,7 @@ void MarketDataHandler::processMessage(const char* buffer, std::size_t offset, u
     
     // Log BBO for snapshots - using TOTAL QUANTITY (not order counts)
     // Only log from LIVE feed after catching up
-    if (!is_replay && caught_up_ && msg_type != MSG_TYPE_HEARTBEAT) {
+    if (!is_replay && caught_up_ && msg_type != MSG_TYPE::HEARTBEAT) {
         for (const auto& [symbol, book] : books_) {
             auto [bid_qty, bid_price, ask_qty, ask_price] = book.getBestBidAsk();
             

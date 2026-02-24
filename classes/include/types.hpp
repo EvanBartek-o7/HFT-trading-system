@@ -4,6 +4,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <iostream>
 
 template<typename T, typename Tag>
 struct StrongType {
@@ -29,6 +30,15 @@ struct StrongType {
     StrongType operator-(const StrongType& other) const { return StrongType(value - other.value); }
     StrongType& operator+=(const StrongType& other) { value += other.value; return *this; }
     StrongType& operator-=(const StrongType& other) { value -= other.value; return *this; }
+    
+    // constexpr for magic num
+
+
+    //stream output
+    friend std::ostream& operator<<(std::ostream& os, const StrongType& obj) {
+        os << obj.value;
+        return os;
+    }
 };
 
 // Tags
@@ -38,6 +48,7 @@ struct OrderIdTag {};
 struct SymbolTag {};
 struct SeqNumTag {};
 struct MagicNumTag {};
+struct CountTag {};
 
 // Strong types
 using Price = StrongType<int32_t, PriceTag>;
@@ -45,7 +56,7 @@ using Quantity = StrongType<uint32_t, QuantityTag>;
 using OrderId = StrongType<uint64_t, OrderIdTag>;
 using Symbol = StrongType<uint32_t, SymbolTag>;
 using SeqNum = StrongType<uint32_t, struct SeqNumTag>;
-using MagicNum = StrongType<uint64_t, struct MagicNumTag>;
+using Count = StrongType<size_t, struct CountTag>;
 
 // Hash support for use in unordered_map
 namespace std {

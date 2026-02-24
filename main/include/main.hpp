@@ -17,7 +17,7 @@
 #include "types.hpp"
 
 void signalHandler(int);
-void displayOrderBook(const OrderBook& book, uint32_t symbol);
+void displayOrderBook(const OrderBook& book, Symbol symbol);
 
 //class OrderBook;
 

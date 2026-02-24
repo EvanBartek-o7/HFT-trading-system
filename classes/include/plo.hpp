@@ -8,22 +8,22 @@
 
 class PriceLevel {
 public:
-    explicit PriceLevel(int32_t price);
+    explicit PriceLevel(Price price);
     
-    void addOrder(uint64_t order_id, uint32_t quantity);
-    void removeOrder(uint64_t order_id);
-    void modifyOrder(uint64_t order_id, uint32_t new_quantity);
+    void addOrder(OrderId order_id, Quantity quantity);
+    void removeOrder(OrderId order_id);
+    void modifyOrder(OrderId order_id, Quantity new_quantity);
     
-    int32_t getPrice() const { return price_; }
-    uint32_t getTotalQuantity() const { return total_quantity_; }
+    Price getPrice() const { return price_; }
+    Quantity getTotalQuantity() const { return total_quantity_; }
     std::size_t getOrderCount() const { return order_count_; }
-    const std::unordered_map<uint64_t, uint32_t>& getOrders() const { return orders_; }
+    const std::unordered_map<OrderId, Quantity>& getOrders() const { return orders_; }
 
 private:
-    int32_t price_;
-    uint32_t total_quantity_;
+    Price price_;
+    Quantity total_quantity_;
     std::size_t order_count_;
-    std::unordered_map<uint64_t, uint32_t> orders_;
+    std::unordered_map<OrderId, Quantity> orders_;
 };
 
 #endif // PRICELEVEL_HPP
