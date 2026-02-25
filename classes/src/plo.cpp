@@ -2,43 +2,27 @@
 #include <stdexcept>
 
 PriceLevel::PriceLevel(Price price) 
-    : price_(price), total_quantity_(0), order_count_(0) {}
+    : price(price), total_quantity(0), order_count(0) {}
 
-void PriceLevel::addOrder(OrderId order_id, Quantity quantity) {
-    if (quantity.raw() == 0) {
-        throw std::invalid_argument("Invalid quantity: 0");
-    }
-    // Check if order already exists
-    if (orders_.find(order_id) != orders_.end()) {
-        throw std::invalid_argument("New: Order already exists");
-    }
-    orders_[order_id] = quantity;
-    total_quantity_ += quantity;
-    order_count_++;
+void PriceLevel::addOrder(OrderId order_id, Quantity order_quantity) {
+    total_quantity += order_quantity;
+    order_count++;
+    orders.push_back(order_id);
 }
 
-void PriceLevel::removeOrder(OrderId order_id) {
-    auto it = orders_.find(order_id);
-    if (it != orders_.end()) {
-        total_quantity_ -= it->second;
-        orders_.erase(it);
-        order_count_--;
+void PriceLevel::removeOrder(OrderId order_id, Quantity order_quantity) {
+    if (order_count == 0) {
+        throw std::runtime_error("Remove: No orders to remove");
     }
-    else {
-        // Order doesn't exist, ignore
-        throw std::invalid_argument("Remove: Order ID not found");
-    }
+
+    total_quantity -= order_quantity;
+    order_count--;
+    orders.remove(order_id);  
 }
 
-void PriceLevel::modifyOrder(OrderId order_id, Quantity new_quantity) {
-    if (new_quantity.raw() == 0) {
-        throw std::invalid_argument("Invalid quantity: 0");
+void PriceLevel::modifyQuantity(Quantity quantity_change) {
+    if (order_count == 0) {
+        throw std::runtime_error("Modify: No orders to modify");
     }
-    auto it = orders_.find(order_id);
-    if (it != orders_.end()) {
-        total_quantity_ = total_quantity_ - it->second + new_quantity;
-        it->second = new_quantity;
-    } else {
-        throw std::invalid_argument("Modify: Order ID not found");
-    }
+    total_quantity -= quantity_change;
 }

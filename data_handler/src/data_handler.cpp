@@ -109,19 +109,38 @@ void MarketDataHandler::processMessage(const char* buffer, std::size_t offset, M
         case MSG_TYPE::DELETE_ORDER: {
             const delete_order* data = reinterpret_cast<const delete_order*>(buffer + offset);
 
-            
+            bool found = false;
             for (auto& [_, book] : books_) {
-                book.deleteOrder(data->order_id);
+                if (book.hasOrder(data->order_id)) {
+                    book.deleteOrder(data->order_id);
+                    found = true;
+                    break;  // Found the right book, stop searching
+                }
             }
+
+            if (!found) {
+                throw std::invalid_argument("Warning: Order ID " + std::to_string(data->order_id.raw()) + " not found for deletion");
+            }
+
             break;
         }
         
         case MSG_TYPE::MODIFY_ORDER: {
             const modify_order* data = reinterpret_cast<const modify_order*>(buffer + offset);
             
+            bool found = false;
             for (auto& [_, book] : books_) {
-                book.modifyOrder(data->order_id, data->side, data->quantity, data->price);
+                // Check if this book has the order using its order table
+                if (book.hasOrder(data->order_id)) {
+                    book.modifyOrder(data->order_id, data->side, data->quantity, data->price);
+                    found = true;
+                    break;  // Found the right book, stop searching
+                }
             }
+            if (!found) {
+                throw std::invalid_argument("Warning: Order ID " + std::to_string(data->order_id.raw()) + " not found for modification");
+            }
+
             break;
         }
 
@@ -131,58 +150,16 @@ void MarketDataHandler::processMessage(const char* buffer, std::size_t offset, M
             
             // Find the order and remove the traded quantity
             bool found = false;
-            for (auto& [symbol, book] : books_) {
-                // Check bids first (descending price)
-                for (const auto& [bid_price, level] : book.getBids()) {
-                    const auto& orders = level.getOrders();
-                    auto order_it = orders.find(data->order_id);
-                    if (order_it != orders.end()) {
-                        // Found the order on the bid side
-                        Quantity current_qty = order_it->second;
-                        
-                        if (data->quantity == current_qty) {
-                            // Fully filled - remove the order
-                            const_cast<OrderBook&>(book).deleteOrder(data->order_id);
-                        } 
-                        else if (data->quantity > current_qty) {
-                            std::exit(EXIT_FAILURE);
-                        }
-                        else {
-                            // Partially filled - update quantity
-                            Quantity new_qty = current_qty - data->quantity;
-                            const_cast<PriceLevel&>(level).modifyOrder(data->order_id, new_qty);
-                        }
-                        found = true;
-                        break;
-                    }
+            for (auto& [_ , book] : books_) {
+                if (book.hasOrder(data->order_id)) {
+                    book.tradeOrder(data->order_id, data->quantity);
+                    found = true;
+                    break;  // Found the right book, stop searching
                 }
-                
-                if (!found) {
-                    // Check asks (ascending price)
-                    for (const auto& [ask_price, level] : book.getAsks()) {
-                        const auto& orders = level.getOrders();
-                        auto order_it = orders.find(data->order_id);
-                        if (order_it != orders.end()) {
-                            // Found the order on the ask side
-                            Quantity current_qty = order_it->second;
-                            
-                            if (data->quantity == current_qty) {
-                                // Fully filled - remove the order
-                                const_cast<OrderBook&>(book).deleteOrder(data->order_id);
-                            } else {
-                                // Partially filled - update quantity
-                                Quantity new_qty = current_qty - data->quantity;
-                                const_cast<PriceLevel&>(level).modifyOrder(data->order_id, new_qty);
-                            }
-                            found = true;
-                            break;
-                        }
-                    }
-                }
-                
-                if (found) {
-                    break;
-                }
+            }
+
+            if (!found) {
+                throw std::invalid_argument("Warning: Order ID " + std::to_string(data->order_id.raw()) + " not found for trade");
             }
             
             // DO NOT LOG individual TRADE messages

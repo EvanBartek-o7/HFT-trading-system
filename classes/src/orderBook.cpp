@@ -5,100 +5,84 @@
 OrderBook::OrderBook(Symbol symbol) : symbol_(symbol) {}
 
 void OrderBook::addOrder(OrderId order_id, SIDE side, Quantity quantity, Price price) {
+    //check for valid quantity
     if (quantity.raw() == 0) {
-        throw std::invalid_argument("Invalid quantity: 0");
+        throw std::invalid_argument("Add:Invalid quantity: 0");
     }
     
-    // Check if order already exists - should not happen for new orders
-    if (order_locations_.find(order_id) != order_locations_.end()) {
-        // Order exists, ignore
-        //modifyOrder(order_id, side, quantity, price);
-        return;
+    // Check if order already exists 
+    if (order_table_.find(order_id) != order_table_.end()) {
+        throw std::invalid_argument("Add: Order ID already exists");
     }
     
-    order_locations_[order_id] = std::make_pair(side, price);
+    //add order to order table
+    order_table_[order_id] = OrderInfo{side, price, quantity};
     
+    //add to correct heap side
     if (side == SIDE::BUY) {
-        auto it = bids_.find(price);
-        if (it == bids_.end()) {
-            it = bids_.emplace(price, PriceLevel(price)).first;
+        auto price_it = bids_.find(price);
+        //if price level doesn't exist, create it
+        if (price_it == bids_.end()) {
+            price_it = bids_.emplace(price, PriceLevel(price)).first;
         }
-        it->second.addOrder(order_id, quantity);
+        price_it->second.addOrder(order_id, quantity);
     } else {
-        auto it = asks_.find(price);
-        if (it == asks_.end()) {
-            it = asks_.emplace(price, PriceLevel(price)).first;
+        auto price_it = asks_.find(price);
+        //if price level doesn't exist, create it
+        if (price_it == asks_.end()) {
+            price_it = asks_.emplace(price, PriceLevel(price)).first;
         }
-        it->second.addOrder(order_id, quantity);
+        price_it->second.addOrder(order_id, quantity);
     }
+}
+
+bool OrderBook::hasOrder(OrderId order_id) const {
+    return order_table_.find(order_id) != order_table_.end();
 }
 
 void OrderBook::deleteOrder(OrderId order_id) {
-    auto loc_it = order_locations_.find(order_id);
-    if (loc_it == order_locations_.end()) {
-        // Order doesn't exist, ignore
-        //throw std::invalid_argument("Delete: Order ID not found");
-        return;
+    auto order_it = order_table_.find(order_id);
+    if (order_it == order_table_.end()) {
+        throw std::invalid_argument("Delete: Order ID not found");
     }
     
-    SIDE side = loc_it->second.first;
-    Price price = loc_it->second.second;
+    //get order info
+    OrderInfo& order_info = order_it->second;
     
-    if (side == SIDE::BUY) {
-        auto book_it = bids_.find(price);
-        if (book_it != bids_.end()) {
-            book_it->second.removeOrder(order_id);
-            if (book_it->second.getOrderCount() == 0) {
-                bids_.erase(book_it);
+    //check side
+    if (order_info.side == SIDE::BUY) {
+        //find plo
+        auto plo_it = bids_.find(order_info.price);
+        if (plo_it != bids_.end()) {
+            //remove order from plo
+            plo_it->second.removeOrder(order_id, order_info.qty);
+            if (plo_it->second.order_count == 0) {
+                //remove plo if empty
+                bids_.erase(plo_it);
             }
         }
-    } else {
-        auto book_it = asks_.find(price);
-        if (book_it != asks_.end()) {
-            book_it->second.removeOrder(order_id);
-            if (book_it->second.getOrderCount() == 0) {
-                asks_.erase(book_it);
+    } else { //repeat for ask side
+        auto plo_it = asks_.find(order_info.price);
+        if (plo_it != asks_.end()) {
+            plo_it->second.removeOrder(order_id, order_info.qty);
+            if (plo_it->second.order_count == 0) {
+                asks_.erase(plo_it);
             }
         }
     }
     
-    order_locations_.erase(loc_it);
+    //remove from order table
+    order_table_.erase(order_it);
 }
 
 void OrderBook::modifyOrder(OrderId order_id, SIDE side, Quantity quantity, Price price) {
-    if (quantity.raw() == 0) {
-        throw std::invalid_argument("Invalid quantity: 0");
-    }
-    
-    auto loc_it = order_locations_.find(order_id);
-    if (loc_it == order_locations_.end()) {
-        // Order doesn't exist, add it
-        //addOrder(order_id, side, quantity, price);
-        throw std::invalid_argument("Modify: Order ID not found");
-    }
-    
-    SIDE old_side = loc_it->second.first;
-    Price old_price = loc_it->second.second;
-    
-    // If side or price changed, delete and re-add
-    if (old_side != side || old_price != price) {
-        deleteOrder(order_id);
-        addOrder(order_id, side, quantity, price);
-        return;
-    }
-    
-    // Same price and side - just modify quantity
-    if (side == SIDE::BUY) {
-        auto it = bids_.find(price);
-        if (it != bids_.end()) {
-            it->second.modifyOrder(order_id, quantity);
-        }
-    } else {
-        auto it = asks_.find(price);
-        if (it != asks_.end()) {
-            it->second.modifyOrder(order_id, quantity);
-        }
-    }
+    //let delete and add handle checks
+
+    //delete old order
+    deleteOrder(order_id);
+    //add new order with same ID but updated info
+    addOrder(order_id, side, quantity, price);
+
 }
 
 std::tuple<Quantity, Price, Quantity, Price> OrderBook::getBestBidAsk() const {
@@ -108,31 +92,70 @@ std::tuple<Quantity, Price, Quantity, Price> OrderBook::getBestBidAsk() const {
     if (!bids_.empty()) {
         const auto& best_bid = bids_.begin();
         bid_price = best_bid->first;
-        bid_qty = best_bid->second.getTotalQuantity();
+        bid_qty = best_bid->second.total_quantity;
     }
     
     if (!asks_.empty()) {
         const auto& best_ask = asks_.begin();
         ask_price = best_ask->first;
-        ask_qty = best_ask->second.getTotalQuantity();
+        ask_qty = best_ask->second.total_quantity;
     }
     
     return std::make_tuple(bid_qty, bid_price, ask_qty, ask_price);
 }
 
+OrderInfo& OrderBook::getOrderInfo(OrderId order_id){
+    auto order_it = order_table_.find(order_id);
+    if (order_it == order_table_.end()) {
+        throw std::invalid_argument("GetOrderInfo: Order ID not found");
+    }
+    return order_it->second;
+}
+
+void OrderBook::tradeOrder(OrderId order_id, Quantity trade_qty) {
+    auto& order_info = getOrderInfo(order_id);
+    
+    //check if trade quantity is valid
+    if (trade_qty > order_info.qty) {
+        throw std::invalid_argument("Trade: Trade quantity exceeds order quantity");
+    }
+    
+    // Update the order quantity
+    order_info.qty -= trade_qty;
+    
+    // If the order is fully filled, remove it
+    if (order_info.qty.raw() == 0) {
+        deleteOrder(order_id);
+    } else {
+        // Otherwise, only update total quantity at the price level
+        if (order_info.side == SIDE::BUY) {
+            auto plo_it = bids_.find(order_info.price);
+            if (plo_it != bids_.end()) {
+                plo_it->second.modifyQuantity(trade_qty);
+            }
+        } else {
+            auto plo_it = asks_.find(order_info.price);
+            if (plo_it != asks_.end()) {
+                plo_it->second.modifyQuantity(trade_qty);
+            }
+        }
+    }
+
+}
+
 void OrderBook::clear() {
     bids_.clear();
     asks_.clear();
-    order_locations_.clear();
+    order_table_.clear();
 }
 
 std::size_t OrderBook::getTotalOrders() const {
     std::size_t count = 0;
     for (const auto& [_, level] : bids_) {
-        count += level.getOrderCount();
+        count += level.order_count;
     }
     for (const auto& [_, level] : asks_) {
-        count += level.getOrderCount();
+        count += level.order_count;
     }
     return count;
 }
