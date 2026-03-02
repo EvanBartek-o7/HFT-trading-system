@@ -8,13 +8,15 @@
 #include <vector>
 
 // ── Credentials ───────────────────────────────────────────────────────────────
-static constexpr const char*    OE_USERNAME  = "YOUR_USERNAME";
-static constexpr const char*    OE_PASSWORD  = "YOUR_PASSWORD";
-static constexpr uint32_t       OE_CLIENT_ID = 0;
+static constexpr const char*    OE_USERNAME  = "group7";
+static constexpr const char*    OE_PASSWORD  = "T2JqqnQy";
+static constexpr uint32_t       OE_CLIENT_ID = 7;
 
 // ── Exchange endpoint ─────────────────────────────────────────────────────────
 static constexpr const char*    OE_EXCH_ADDR = "192.168.13.100";
 static constexpr uint16_t       OE_EXCH_PORT = 1234;
+static constexpr const char*    OE_LOCAL_ADDR = "192.168.13.12";
+
 
 // ── Callbacks the caller can set ──────────────────────────────────────────────
 struct OECallbacks {
@@ -49,15 +51,10 @@ public:
     OrderEntryClient(const OrderEntryClient&) = delete;
     OrderEntryClient& operator=(const OrderEntryClient&) = delete;
 
-    // Override credentials explicitly (alternative to environment variables).
-    void setCredentials(const std::string& username,
-                        const std::string& password,
-                        uint32_t           client_id);
-
     // Connect to exchange and perform login.
     // local_addr: the local IP to bind to (e.g. "192.168.13.13")
     // Returns true on successful login.
-    bool connect(const std::string& local_addr);
+    bool connect();
 
     // Disconnect and close the socket.
     void disconnect();
@@ -74,7 +71,16 @@ public:
 
     bool sendModifyOrder(uint64_t order_id, SIDE side,
                          uint32_t quantity, int32_t price);
+    // for error injection testing — sends a possibly malformed new order with the given fields
+    new_order makeRawNewOrder(uint64_t order_id,
+                            uint32_t symbol,
+                            SIDE side,
+                            uint32_t quantity,
+                            int32_t price,
+                            uint8_t flags);
 
+    // Sends a pre-built NEW_ORDER message exactly as-is (no tracking, no validation)
+    bool sendRawNewOrder(const new_order& msg);
     // ── Response polling ──────────────────────────────────────────────────────
     // Reads and dispatches one pending response from the socket (non-blocking).
     // Returns true if a message was processed.
@@ -96,10 +102,9 @@ private:
     uint32_t seq_num_       = 0;
     uint64_t next_order_id_ = 1;
 
-    // Credentials (loaded from env or set explicitly)
-    std::string username_;
-    std::string password_;
-    uint32_t    client_id_ = 0;
+    std::string username_ = OE_USERNAME;
+    std::string password_ = OE_PASSWORD;
+    uint32_t    client_id_ = OE_CLIENT_ID;
 
     std::map<uint64_t, TrackedOrder> orders_;
 
@@ -125,7 +130,4 @@ private:
     void handleFill   (const oe_response_header& hdr);
     void handleClosed (const oe_response_header& hdr);
     void handleError  (const oe_response_header& hdr);
-
-    // Load credentials from environment variables (called in constructor).
-    void loadCredentialsFromEnv();
 };

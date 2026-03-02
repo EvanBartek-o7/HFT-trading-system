@@ -56,30 +56,10 @@ static std::string rejectReasonStr(uint8_t r) {
 
 // ── Constructor / Destructor ──────────────────────────────────────────────────
 OrderEntryClient::OrderEntryClient() {
-    loadCredentialsFromEnv();
 }
 
 OrderEntryClient::~OrderEntryClient() {
     disconnect();
-}
-
-// ── Credential helpers ────────────────────────────────────────────────────────
-void OrderEntryClient::loadCredentialsFromEnv() {
-    const char* u = std::getenv("OE_USERNAME");
-    const char* p = std::getenv("OE_PASSWORD");
-    const char* c = std::getenv("OE_CLIENT_ID");
-
-    if (u) username_  = u;
-    if (p) password_  = p;
-    if (c) client_id_ = static_cast<uint32_t>(std::strtoul(c, nullptr, 10));
-}
-
-void OrderEntryClient::setCredentials(const std::string& username,
-                                      const std::string& password,
-                                      uint32_t           client_id) {
-    username_  = username;
-    password_  = password;
-    client_id_ = client_id;
 }
 
 // ── Low-level I/O ─────────────────────────────────────────────────────────────
@@ -159,10 +139,9 @@ oe_request_header OrderEntryClient::makeRequestHeader(MSG_TYPE type, uint16_t ms
 }
 
 // ── Connect & Login ───────────────────────────────────────────────────────────
-bool OrderEntryClient::connect(const std::string& local_addr) {
+bool OrderEntryClient::connect() {
     if (username_.empty() || password_.empty()) {
-        std::cerr << "Credentials not set. Use setCredentials() or set "
-                     "OE_USERNAME / OE_PASSWORD / OE_CLIENT_ID env vars.\n";
+        std::cerr << "Credentials not set. set them hoe\n";
         return false;
     }
 
@@ -176,7 +155,7 @@ bool OrderEntryClient::connect(const std::string& local_addr) {
     // Bind to local address
     sockaddr_in local{};
     local.sin_family      = AF_INET;
-    local.sin_addr.s_addr = inet_addr(local_addr.c_str());
+    local.sin_addr.s_addr = inet_addr(OE_LOCAL_ADDR);
     local.sin_port        = 0; // let OS pick port
 
     if (::bind(sock_, reinterpret_cast<sockaddr*>(&local), sizeof(local)) < 0) {
@@ -230,8 +209,8 @@ bool OrderEntryClient::connect(const std::string& local_addr) {
 
     if (static_cast<LOGIN_STATUS>(resp.status) != LOGIN_STATUS::SUCCESS) {
         std::cerr << "Login rejected: " << loginStatusStr(resp.status) << "\n";
-        ::close(sock_); sock_ = -1;
-        return false;
+        // ::close(sock_); sock_ = -1;
+        // return false;
     }
 
     session_id_ = resp.session_id;
@@ -290,6 +269,39 @@ uint64_t OrderEntryClient::sendNewOrder(uint32_t symbol, SIDE side, uint32_t qua
     orders_[oid]        = order;
 
     return oid;
+}
+
+new_order OrderEntryClient::makeRawNewOrder(uint64_t order_id,
+                                            uint32_t symbol,
+                                            SIDE side,
+                                            uint32_t quantity,
+                                            int32_t price,
+                                            uint8_t flags)
+{
+    new_order msg{};
+    msg.header   = makeRequestHeader(MSG_TYPE::NEW_ORDER, sizeof(new_order));
+    msg.order_id = order_id;
+    msg.symbol   = symbol;
+    msg.side     = side;
+    msg.quantity = quantity;
+    msg.price    = price;
+    msg.flags    = flags;
+    return msg;
+}
+
+bool OrderEntryClient::sendRawNewOrder(const new_order& msg) {
+    if (sock_ < 0) return false;
+
+    logMsg("SEND",
+           "RAW_NEW_ORDER order_id=" + std::to_string(msg.order_id) +
+           " symbol=" + std::to_string(msg.symbol) +
+           " side=" + std::to_string(static_cast<uint8_t>(msg.side)) +
+           " qty=" + std::to_string(msg.quantity) +
+           " price=" + std::to_string(msg.price) +
+           " flags=" + std::to_string(msg.flags) +
+           " seq=" + std::to_string(msg.header.seq_num));
+
+    return sendAll(&msg, sizeof(msg));
 }
 
 bool OrderEntryClient::sendDeleteOrder(uint64_t order_id) {

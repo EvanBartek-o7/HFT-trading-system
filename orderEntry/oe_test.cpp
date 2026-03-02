@@ -4,25 +4,17 @@
  * Build:
  *   make
  *
- * Run (credentials via environment):
- *   OE_USERNAME=foo OE_PASSWORD=bar OE_CLIENT_ID=42 ./oe_test 192.168.13.13
- *
- * Or set credentials explicitly in the source below.
  */
 
 #include "oe_client.hpp"
 #include <iostream>
 
 int main(int argc, char* argv[]) {
-    if (argc < 2) {
-        std::cerr << "Usage: " << argv[0] << " <local_ip>\n";
+    if (argc < 1) {
         return 1;
     }
 
     OrderEntryClient client;
-
-    // Optional: override credentials explicitly instead of using env vars.
-    // client.setCredentials("myuser", "mypassword", 42);
 
     // ── Wire up callbacks ─────────────────────────────────────────────────────
     client.callbacks.on_ack = [](const order_ack& msg) {
@@ -47,7 +39,7 @@ int main(int argc, char* argv[]) {
 
     // ── Step 1: Connect & login ───────────────────────────────────────────────
     std::cout << "=== Connecting to exchange ===\n";
-    if (!client.connect(argv[1])) {
+    if (!client.connect()) {
         std::cerr << "Failed to connect/login\n";
         return 1;
     }

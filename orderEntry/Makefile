@@ -2,15 +2,30 @@ CXX := clang++
 CXXFLAGS := -std=c++17 -Wall -Wextra -Wpedantic -g
 LDFLAGS  :=
 
-SRC      := oe_client.cpp oe_test.cpp
-TARGET   := oe_test
+# ── Sources ────────────────────────────────────────────────────────────────
+CLIENT_SRC := oe_client.cpp
+TEST_SRC   := oe_test.cpp
+SHELL_SRC  := oe_shell.cpp
 
-.PHONY: all clean
+# ── Targets ────────────────────────────────────────────────────────────────
+TEST_TARGET  := oe_test
+SHELL_TARGET := oe_shell
 
-all: $(TARGET)
+.PHONY: all clean test shell
 
-$(TARGET): $(SRC)
+all: $(TEST_TARGET) $(SHELL_TARGET)
+
+# ── Test binary ─────────────────────────────────────────────────────────────
+$(TEST_TARGET): $(CLIENT_SRC) $(TEST_SRC)
 	$(CXX) $(CXXFLAGS) -o $@ $^ $(LDFLAGS)
 
+# ── Interactive shell binary ────────────────────────────────────────────────
+$(SHELL_TARGET): $(CLIENT_SRC) $(SHELL_SRC)
+	$(CXX) $(CXXFLAGS) -o $@ $^ $(LDFLAGS)
+
+# Convenience targets
+test: $(TEST_TARGET)
+shell: $(SHELL_TARGET)
+
 clean:
-	rm -f $(TARGET)
+	rm -f $(TEST_TARGET) $(SHELL_TARGET)
