@@ -21,8 +21,8 @@ void displayOrderBook(const OrderBook& book, Symbol symbol) {
     for (auto it = asks.rbegin(); it != asks.rend() && ask_count < 10; ++it, ++ask_count) {
         const auto& [price, level] = *it;
         std::cout << "  " << std::setw(8) << price << " | "
-                  << std::setw(6) << level.getTotalQuantity() << " | "
-                  << std::setw(5) << level.getOrderCount() << "\n";
+                  << std::setw(6) << level.total_quantity << " | "
+                  << std::setw(5) << level.order_count << "\n";
     }
     
     std::cout << "  ========= SPREAD =========\n";
@@ -33,8 +33,8 @@ void displayOrderBook(const OrderBook& book, Symbol symbol) {
     for (const auto& [price, level] : bids) {
         if (bid_count++ >= 20) break;
         std::cout << "  " << std::setw(8) << price << " | "
-                  << std::setw(6) << level.getTotalQuantity() << " | "
-                  << std::setw(5) << level.getOrderCount() << "\n";
+                  << std::setw(6) << level.total_quantity << " | "
+                  << std::setw(5) << level.order_count << "\n";
     }
     
     std::cout << "  ---------+--------+-------\n";
