@@ -44,6 +44,7 @@ void OrderBook::deleteOrder(OrderId order_id) {
     auto order_it = order_table_.find(order_id);
     if (order_it == order_table_.end()) {
         throw std::invalid_argument("Delete: Order ID not found");
+        // Move onto next book
     }
     
     //get order info
