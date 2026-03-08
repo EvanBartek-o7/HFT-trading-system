@@ -45,11 +45,13 @@ public:
     uint64_t getPacketCount() const { return packet_count_; }
     uint64_t getMessageCount() const { return message_count_; }
     SeqNum getLastLiveSeqNum() const { return last_live_seq_num_; }
+    SeqNum getLastSnapshotSeq() const { return last_snapshot_seq_; }
     bool isCaughtUp() const { return caught_up_; }
     
     const std::unordered_map<Symbol, OrderBook>& getBooks() const { return books_; }
 
     SeqNum last_live_seq_num_;
+    SeqNum last_snapshot_seq_;
     bool caught_up_ = false;
 
 private:

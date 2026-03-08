@@ -173,13 +173,26 @@ int main(int argc, char* argv[]) {
                         handler.processPacket(buffer, bytes, true);  // true = is snapshot
                         
                         // Get the target sequence number from the snapshot
-                        uint32_t target_seq = first_live_seq_num + 1;
+                        uint32_t snapshot_last_seq = handler.getLastSnapshotSeq().raw();
                         
-                        std::cout << "Snapshot processed. Target seq: " << target_seq << std::endl;
-                        std::cout << "Processing buffered live messages from seq " << first_live_seq_num 
-                                << " onwards..." << std::endl;
+                        std::cout << "Snapshot last_md_seq_num: " << snapshot_last_seq << std::endl;
+                        std::cout << "First buffered live seq_num: " << first_live_seq_num << std::endl;
                         
-                        // Now process buffered live messages starting from target_seq
+                        // Check if snapshot is fresh enough (covers our buffered data)
+                        if (snapshot_last_seq < first_live_seq_num) {
+                            std::cout << "Snapshot is stale (last_seq=" << snapshot_last_seq 
+                                    << " < first_live=" << first_live_seq_num 
+                                    << "). Waiting for next snapshot..." << std::endl;
+                            
+                            
+                            // Don't mark as caught up - wait for next snapshot
+                            continue;  // Go back to polling for next snapshot
+                        }
+                        
+                        std::cout << "Snapshot is fresh! Processing buffered messages from seq " 
+                                << (snapshot_last_seq + 1) << " onwards..." << std::endl;
+                        
+                        // Now process buffered live messages starting from snapshot_last_seq + 1
                         std::size_t offset = 0;
                         uint32_t processed_count = 0;
                         
@@ -208,10 +221,14 @@ int main(int argc, char* argv[]) {
                             if (packet_len >= 14) {  // Ensure we can read seq_num at offset 10
                                 std::memcpy(&packet_seq, packet_data + 10, sizeof(uint32_t));
                                 
-                                // Only process packets with seq_num > target_seq
-                                if (packet_seq > target_seq) {
+                                // Process packets with seq_num > snapshot_last_seq
+                                if (packet_seq > snapshot_last_seq) {
                                     handler.processPacket(packet_data, packet_len, false);  // false = is live
                                     processed_count++;
+                                    std::cout << "Processing buffered packet seq " << packet_seq << std::endl;
+                                } else {
+                                    std::cout << "Skipping buffered packet seq " << packet_seq 
+                                            << " (already in snapshot)" << std::endl;
                                 }
                             }
                             
@@ -223,6 +240,7 @@ int main(int argc, char* argv[]) {
                         
                         // Clear the live buffer now that we've processed it
                         live_buf_len = 0;
+                        memset(live_buffer, 0, BUFFER_SIZE);
                         
                         // Mark as caught up
                         handler.caught_up_ = true;

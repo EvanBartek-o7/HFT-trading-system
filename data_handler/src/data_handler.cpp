@@ -118,12 +118,13 @@ void MarketDataHandler::processPacket(const char* buffer, std::size_t length, bo
             break;
         }
 
-        std::cout << header->msg_type << std::endl;
+        std::cout << " MsgType: " << static_cast<int>(header->msg_type) << std::endl;
 
         // Handle SNAPSHOT_INFO specially to capture last_md_seq_num
         if (header->msg_type == MSG_TYPE::SNAPSHOT_INFO) {
             if (length - offset >= sizeof(snapshot_info)) {
                 const snapshot_info* snap_info = reinterpret_cast<const snapshot_info*>(buffer + offset);
+                last_snapshot_seq_ = SeqNum(snap_info->last_md_seq_num);
                 
                 std::cout << "Snapshot info: symbol=" << snap_info->symbol 
                           << ", bids=" << snap_info->bid_count

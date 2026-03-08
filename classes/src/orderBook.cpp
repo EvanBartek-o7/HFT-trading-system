@@ -12,7 +12,9 @@ void OrderBook::addOrder(OrderId order_id, SIDE side, Quantity quantity, Price p
     
     // Check if order already exists 
     if (order_table_.find(order_id) != order_table_.end()) {
-        throw std::invalid_argument("Add: Order ID already exists");
+        // std::cout << "Order ID: " << order_id << std::endl;
+        // throw std::invalid_argument("Add: Order ID already exists");
+        return;
     }
     
     //add order to order table
