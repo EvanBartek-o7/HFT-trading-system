@@ -339,7 +339,7 @@ int main(int argc, char* argv[]) {
                     }
                 }
                 
-                usleep(1000);  // Small delay to prevent CPU spinning
+                //usleep(1000);  // Small delay to prevent CPU spinning
             }
         }
 

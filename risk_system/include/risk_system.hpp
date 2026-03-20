@@ -8,15 +8,18 @@
 #include "types.hpp"
 #include "orderBook.hpp"
 #include "strategy.hpp"
+#include "track_exposure.hpp"
+#include "track_PNL.hpp"
+#include "update_position.hpp"
 
 class RiskSystem {
 public:
     RiskSystem();
     ~RiskSystem();
 
-    Quantity update_position();
-    Quantity track_exposure();
-    int track_PNL();
+    // Quantity update_position();
+    // Quantity track_exposure();
+    // int track_PNL();
     
     void risk_assessment();
     void cancel_all_orders();

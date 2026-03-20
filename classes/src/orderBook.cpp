@@ -13,7 +13,7 @@ void OrderBook::addOrder(OrderId order_id, SIDE side, Quantity quantity, Price p
     // Check if order already exists 
     if (order_table_.find(order_id) != order_table_.end()) {
         // std::cout << "Order ID: " << order_id << std::endl;
-        // throw std::invalid_argument("Add: Order ID already exists");
+        throw std::invalid_argument("Add: Order ID already exists");
         return;
     }
     
@@ -124,23 +124,19 @@ void OrderBook::tradeOrder(OrderId order_id, Quantity trade_qty) {
     }
     
     // Update the order quantity
-    order_info.qty -= trade_qty;
+    Quantity remaining = Quantity(order_info.qty.raw() - trade_qty().raw());
     
     // If the order is fully filled, remove it
-    if (order_info.qty.raw() == 0) {
+    if (remaining.raw() == 0) {
         deleteOrder(order_id);
     } else {
-        // Otherwise, only update total quantity at the price level
-        if (order_info.side == SIDE::BUY) {
-            auto plo_it = bids_.find(order_info.price);
-            if (plo_it != bids_.end()) {
-                plo_it->second.modifyQuantity(trade_qty);
-            }
-        } else {
-            auto plo_it = asks_.find(order_info.price);
-            if (plo_it != asks_.end()) {
-                plo_it->second.modifyQuantity(trade_qty);
-            }
+        order_info.qty = remaining;
+        Side side = order_info.side;
+        Price price = order_info.price;
+        auto& side_map = (side == SIDE::BUY) ? bids_ : asks_;
+        auto plo_it = side_map.find(price);
+        if (plo_it != side_map.end()) {
+            plo_it->second.modifyQuantity(trade_qty);
         }
     }
 
