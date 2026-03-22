@@ -13,7 +13,10 @@ public:
     ~PositionTracker();
 
     Quantity update_position(SIDE side, Quantity qty);
-    Quantity getPosition() const { return position_; }
+
+    Quantity getPosition()       const { return position_; }
+    Quantity getTotalQtyBought() const { return total_qty_bought; }
+    Quantity getTotalQtySold()   const { return total_qty_sold; }
 
 private:
     Quantity position_;

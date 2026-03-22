@@ -9,13 +9,11 @@
 #pragma once
 
 #include <cstdint>
+#include "../classes/include/types.hpp"
+
+namespace oe {
 
 const uint8_t OE_PROTOCOL_VERSION = 1;
-
-enum class SIDE: uint8_t {
-    BUY = 1,
-    SELL = 2,
-};
 
 enum class MSG_TYPE: uint8_t {
     // Requests
@@ -158,3 +156,5 @@ struct error_message {
     uint16_t error_message_length;
     uint8_t error_message[32];
 } __attribute__((packed));
+
+} // namespace oe

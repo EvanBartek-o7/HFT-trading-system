@@ -7,6 +7,25 @@
 #include <map>
 #include <vector>
 
+// Pull non-conflicting oe types into the global namespace so callers don't
+// need the oe:: prefix. Conflicting names (new_order, delete_order,
+// modify_order, MSG_TYPE) are left qualified as oe:: to avoid clashes with
+// the identically-named market-data structs in dgram.hpp.
+using oe::REJECT_REASON;
+using oe::LOGIN_STATUS;
+using oe::ORDER_FLAGS;
+using oe::FILL_FLAGS;
+using oe::OE_PROTOCOL_VERSION;
+using oe::oe_request_header;
+using oe::oe_response_header;
+using oe::login;
+using oe::login_response;
+using oe::order_ack;
+using oe::order_reject;
+using oe::order_fill;
+using oe::order_closed;
+using oe::error_message;
+
 // ── Credentials ───────────────────────────────────────────────────────────────
 static constexpr const char*    OE_USERNAME  = "group7";
 static constexpr const char*    OE_PASSWORD  = "T2JqqnQy";
@@ -52,7 +71,6 @@ public:
     OrderEntryClient& operator=(const OrderEntryClient&) = delete;
 
     // Connect to exchange and perform login.
-    // local_addr: the local IP to bind to (e.g. "192.168.13.13")
     // Returns true on successful login.
     bool connect();
 
@@ -71,16 +89,18 @@ public:
 
     bool sendModifyOrder(uint64_t order_id, SIDE side,
                          uint32_t quantity, int32_t price);
+
     // for error injection testing — sends a possibly malformed new order with the given fields
-    new_order makeRawNewOrder(uint64_t order_id,
-                            uint32_t symbol,
-                            SIDE side,
-                            uint32_t quantity,
-                            int32_t price,
-                            uint8_t flags);
+    oe::new_order makeRawNewOrder(uint64_t order_id,
+                                  uint32_t symbol,
+                                  SIDE side,
+                                  uint32_t quantity,
+                                  int32_t price,
+                                  uint8_t flags);
 
     // Sends a pre-built NEW_ORDER message exactly as-is (no tracking, no validation)
-    bool sendRawNewOrder(const new_order& msg);
+    bool sendRawNewOrder(const oe::new_order& msg);
+
     // ── Response polling ──────────────────────────────────────────────────────
     // Reads and dispatches one pending response from the socket (non-blocking).
     // Returns true if a message was processed.
@@ -114,15 +134,9 @@ private:
 
     // Low-level I/O helpers
     bool sendAll(const void* buf, size_t len);
-
-    // Attempt to read exactly `len` bytes into `buf`.
-    // Returns true only if all bytes were read.
-    // On a non-blocking socket a partial read leaves the socket in a
-    // consistent state — bytes already consumed are copied back into
-    // recv_buf_ for the next call.
     bool recvExact(void* buf, size_t len);
 
-    oe_request_header makeRequestHeader(MSG_TYPE type, uint16_t msg_len);
+    oe_request_header makeRequestHeader(oe::MSG_TYPE type, uint16_t msg_len);
 
     // Per-message-type response handlers
     void handleAck    (const oe_response_header& hdr);

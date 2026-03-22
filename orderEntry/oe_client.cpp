@@ -1,5 +1,8 @@
 #include "oe_client.hpp"
 
+// Safe to use the full oe namespace here — oe_client.cpp never includes dgram.hpp
+using namespace oe;
+
 #include <sys/socket.h>
 #include <arpa/inet.h>
 #include <unistd.h>

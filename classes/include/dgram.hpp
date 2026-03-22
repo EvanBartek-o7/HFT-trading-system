@@ -23,11 +23,6 @@ enum class MSG_TYPE : uint8_t {
     SNAPSHOT_INFO = 6,
 };
 
-enum class SIDE : uint8_t {
-    BUY  = 1,
-    SELL = 2,
-};
-
 struct md_header {
     uint64_t magic_number;
     uint16_t length;
