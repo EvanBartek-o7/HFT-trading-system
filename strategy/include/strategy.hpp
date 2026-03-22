@@ -7,21 +7,22 @@
 #include <algorithm>
 #include "types.hpp"
 #include "orderBook.hpp"
+#include "update_position.hpp"
 
 class Strategy {
 public:
-    Quantity update_position();
+    Strategy();
+    ~Strategy();
+
     Quantity get_total_qty_bought() { return total_qty_bought; }
     Quantity get_total_qty_bought() { return total_qty_sold; }
+    Quantity get_position() { return position_; }
 
     void cancel_all_orders();
     void shutdown();
 
 private:
-    Quantity total_qty_bought;
-    Quantity total_qty_sold;
-
-    Quantity current_position;
+    PositionTracker& position_;
 };
 
 #endif // STRATEGY_HPP

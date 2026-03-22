@@ -10,6 +10,7 @@
 #include "plo.hpp"
 #include "types.hpp"
 #include "dgram.hpp"
+#include "update_position.hpp"
 
 struct OrderInfo {
     SIDE side;
