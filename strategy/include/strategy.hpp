@@ -11,11 +11,11 @@
 
 class Strategy {
 public:
-    Strategy();
+    Strategy(PositionTracker& pos);
     ~Strategy();
 
     Quantity get_total_qty_bought() { return total_qty_bought; }
-    Quantity get_total_qty_bought() { return total_qty_sold; }
+    Quantity get_total_qty_sold() { return total_qty_sold; }
     Quantity get_position() { return position_; }
 
     void cancel_all_orders();
