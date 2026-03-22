@@ -2,24 +2,43 @@ CXX := clang++
 CXXFLAGS := -std=c++17 -Wall -Wextra -Wpedantic -g
 LDFLAGS :=
 
-CLASSES_DIR := ../classes
-PARSER_DIR := ../mcast_parser
-ORDERBOOK_DIR := ../orderBook
-NETWORK_DIR := ../network
-FILEWRITER_DIR := fileWriter
+# Directory structure
+CLASSES_INC_DIR := ../classes/include
+CLASSES_SRC_DIR := ../classes/src
+DATA_HANDLER_INC_DIR := ../data_handler/include
+DATA_HANDLER_SRC_DIR := ../data_handler/src
+ORDERBOOK_INC_DIR := ../classes/include
+ORDERBOOK_SRC_DIR := ../classes/src
+NETWORK_INC_DIR := ../network/include
+NETWORK_SRC_DIR := ../network/src
+MAIN_INC_DIR := include/
+MAIN_SRC_DIR := src/
+FILEWRITER_INC_DIR := include/
+FILEWRITER_SRC_DIR := src/
 BUILD_DIR := build
 
+# Network parameters
 LIVE_MCAST_IP := 239.0.0.1
 LIVE_MCAST_PORT := 12345
 SNAPSHOT_MCAST_IP := 239.0.0.2
 SNAPSHOT_MCAST_PORT := 12345
 LOCAL_INTERFACE := 192.168.13.12
 
+# Include paths
+INCLUDES := \
+	-I$(CLASSES_INC_DIR) \
+	-I$(DATA_HANDLER_INC_DIR) \
+	-I$(NETWORK_INC_DIR) \
+	-I$(MAIN_INC_DIR) \
+	-I$(FILEWRITER_INC_DIR)
+
+# Object files
 OBJS := \
 	$(BUILD_DIR)/main.o \
 	$(BUILD_DIR)/orderBook.o \
 	$(BUILD_DIR)/plo.o \
-	$(BUILD_DIR)/mcast_parser.o \
+	$(BUILD_DIR)/dgram.o \
+	$(BUILD_DIR)/data_handler.o \
 	$(BUILD_DIR)/network.o \
 	$(BUILD_DIR)/fileWriter.o
 
@@ -35,44 +54,44 @@ $(BIN): $(OBJS) | $(BUILD_DIR)
 # --------------------
 # main
 # --------------------
-$(BUILD_DIR)/main.o: main.cpp main.hpp $(CLASSES_DIR)/types.hpp | $(BUILD_DIR)
-	$(CXX) $(CXXFLAGS) \
-		-I$(CLASSES_DIR) \
-		-I$(PARSER_DIR) \
-		-I$(ORDERBOOK_DIR) \
-		-I$(NETWORK_DIR) \
-		-I$(FILEWRITER_DIR) \
-		-c -o $@ main.cpp
+$(BUILD_DIR)/main.o: $(MAIN_SRC_DIR)/main.cpp $(MAIN_INC_DIR)/main.hpp $(CLASSES_INC_DIR)/types.hpp | $(BUILD_DIR)
+	$(CXX) $(CXXFLAGS) $(INCLUDES) -c -o $@ $(MAIN_SRC_DIR)/main.cpp
 
 # --------------------
-# order book
+# order book (from classes)
 # --------------------
-$(BUILD_DIR)/orderBook.o: $(ORDERBOOK_DIR)/orderBook.cpp $(ORDERBOOK_DIR)/orderBook.hpp $(CLASSES_DIR)/types.hpp | $(BUILD_DIR)
-	$(CXX) $(CXXFLAGS) -I$(CLASSES_DIR) -I$(PARSER_DIR) -c -o $@ $(ORDERBOOK_DIR)/orderBook.cpp
+$(BUILD_DIR)/orderBook.o: $(ORDERBOOK_SRC_DIR)/orderBook.cpp $(ORDERBOOK_INC_DIR)/orderBook.hpp $(CLASSES_INC_DIR)/types.hpp | $(BUILD_DIR)
+	$(CXX) $(CXXFLAGS) $(INCLUDES) -c -o $@ $(ORDERBOOK_SRC_DIR)/orderBook.cpp
 
 # --------------------
-# PLO
+# PLO (from classes)
 # --------------------
-$(BUILD_DIR)/plo.o: $(CLASSES_DIR)/plo.cpp $(CLASSES_DIR)/plo.hpp $(CLASSES_DIR)/types.hpp | $(BUILD_DIR)
-	$(CXX) $(CXXFLAGS) -I$(CLASSES_DIR) -c -o $@ $(CLASSES_DIR)/plo.cpp
+$(BUILD_DIR)/plo.o: $(CLASSES_SRC_DIR)/plo.cpp $(CLASSES_INC_DIR)/plo.hpp $(CLASSES_INC_DIR)/types.hpp | $(BUILD_DIR)
+	$(CXX) $(CXXFLAGS) $(INCLUDES) -c -o $@ $(CLASSES_SRC_DIR)/plo.cpp
 
 # --------------------
-# multicast parser
+# DGRAM (from classes) - new addition
 # --------------------
-$(BUILD_DIR)/mcast_parser.o: $(PARSER_DIR)/mcast_parser.cpp $(PARSER_DIR)/mcast_parser.hpp $(ORDERBOOK_DIR)/orderBook.hpp $(CLASSES_DIR)/types.hpp | $(BUILD_DIR)
-	$(CXX) $(CXXFLAGS) -I$(CLASSES_DIR) -I$(ORDERBOOK_DIR) -c -o $@ $(PARSER_DIR)/mcast_parser.cpp
+$(BUILD_DIR)/dgram.o: $(CLASSES_SRC_DIR)/dgram.cpp $(CLASSES_INC_DIR)/dgram.hpp $(CLASSES_INC_DIR)/types.hpp | $(BUILD_DIR)
+	$(CXX) $(CXXFLAGS) $(INCLUDES) -c -o $@ $(CLASSES_SRC_DIR)/dgram.cpp
+
+# --------------------
+# data handler (renamed from mcast_parser)
+# --------------------
+$(BUILD_DIR)/data_handler.o: $(DATA_HANDLER_SRC_DIR)/data_handler.cpp $(DATA_HANDLER_INC_DIR)/data_handler.hpp $(ORDERBOOK_INC_DIR)/orderBook.hpp $(CLASSES_INC_DIR)/types.hpp | $(BUILD_DIR)
+	$(CXX) $(CXXFLAGS) $(INCLUDES) -c -o $@ $(DATA_HANDLER_SRC_DIR)/data_handler.cpp
 
 # --------------------
 # network
 # --------------------
-$(BUILD_DIR)/network.o: $(NETWORK_DIR)/network.cpp $(NETWORK_DIR)/network.hpp | $(BUILD_DIR)
-	$(CXX) $(CXXFLAGS) -c -o $@ $(NETWORK_DIR)/network.cpp
+$(BUILD_DIR)/network.o: $(NETWORK_SRC_DIR)/network.cpp $(NETWORK_INC_DIR)/network.hpp | $(BUILD_DIR)
+	$(CXX) $(CXXFLAGS) $(INCLUDES) -c -o $@ $(NETWORK_SRC_DIR)/network.cpp
 
 # --------------------
-# file writer
+# file writer (from main)
 # --------------------
-$(BUILD_DIR)/fileWriter.o: $(FILEWRITER_DIR)/fileWriter.cpp $(FILEWRITER_DIR)/fileWriter.hpp $(CLASSES_DIR)/types.hpp | $(BUILD_DIR)
-	$(CXX) $(CXXFLAGS) -I$(CLASSES_DIR) -I$(FILEWRITER_DIR) -c -o $@ $(FILEWRITER_DIR)/fileWriter.cpp
+$(BUILD_DIR)/fileWriter.o: $(FILEWRITER_SRC_DIR)/fileWriter.cpp $(FILEWRITER_INC_DIR)/fileWriter.hpp $(CLASSES_INC_DIR)/types.hpp | $(BUILD_DIR)
+	$(CXX) $(CXXFLAGS) $(INCLUDES) -c -o $@ $(FILEWRITER_SRC_DIR)/fileWriter.cpp
 
 # --------------------
 # build dir
