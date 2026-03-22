@@ -14,7 +14,7 @@
 
 class RiskSystem {
 public:
-    RiskSystem();
+    RiskSystem(Strategy& strat);
     ~RiskSystem();
 
     // Quantity update_position();
@@ -27,8 +27,7 @@ public:
     void shutdown();
 
 private:
-    Quantity current_position;
-    int calculated_PNL;
+    Strategy &strat_; // Get position, exposure, and PNL stats from strategy
 };
 
 #endif // RISK_SYSTEM_HPP
