@@ -124,20 +124,35 @@ void OrderBook::tradeOrder(OrderId order_id, Quantity trade_qty) {
     }
     
     // Update the order quantity
-    Quantity remaining = Quantity(order_info.qty.raw() - trade_qty().raw());
+    Quantity remaining = Quantity(order_info.qty.raw() - trade_qty.raw());
     
     // If the order is fully filled, remove it
     if (remaining.raw() == 0) {
         deleteOrder(order_id);
     } else {
         order_info.qty = remaining;
-        Side side = order_info.side;
+        SIDE side = order_info.side;
         Price price = order_info.price;
-        auto& side_map = (side == SIDE::BUY) ? bids_ : asks_;
-        auto plo_it = side_map.find(price);
-        if (plo_it != side_map.end()) {
-            plo_it->second.modifyQuantity(trade_qty);
+
+        if (side == SIDE::BUY) {
+            auto& side_map = bids_;
+
+            auto plo_it = side_map.find(price);
+            if (plo_it != side_map.end()) {
+                plo_it->second.modifyQuantity(trade_qty);
+            }
+
+        } else {
+            auto& side_map = asks_;
+
+            auto plo_it = side_map.find(price);
+            if (plo_it != side_map.end()) {
+                plo_it->second.modifyQuantity(trade_qty);
+            }
         }
+
+        // Position tracking
+        
     }
 
 }

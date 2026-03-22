@@ -12,7 +12,7 @@ public:
     PositionTracker();
     ~PositionTracker();
 
-    Quantity update_position(Side side, Quantity qty);
+    Quantity update_position(SIDE side, Quantity qty);
     Quantity getPosition() const { return position_; }
 
 private:

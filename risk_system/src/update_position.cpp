@@ -11,7 +11,7 @@ PositionTracker::~PositionTracker() {
 
 }
     
-Quantity PositionTracker::UpdatePosition(Side side, Quantity qty_bought, Quantity qty_sold) {
+Quantity PositionTracker::UpdatePosition(SIDE side, Quantity qty_bought, Quantity qty_sold) {
     if (side == BUY) {
         total_qty_bought += qty_bought;
         position_ += qty_bought;
