@@ -71,6 +71,8 @@ static RiskLimits make_test_limits() {
     l.max_orders_per_second  = 5;
     l.max_orders_per_seq     = 3;
     l.max_unacked_orders     = 10;
+    l.shutdown_min_pnl       = -10000;  // very low — won't trigger by accident
+    l.shutdown_max_position  = 100;     // very high — won't trigger by accident
     return l;
 }
 
@@ -329,6 +331,93 @@ static void test_check_modify_logic() {
     CHECK(delta_increase > 0);
 }
 
+// ─── Part 1e: emergency shutdown tests (no exchange needed) ──────────────────
+
+static void test_shutdown_pnl_breach() {
+    section("Emergency shutdown — PNL below minimum");
+
+    PositionTracker  pos;
+    OrderEntryClient oe;
+    Strategy         strat(pos, oe);
+    RiskLimits       lim = make_test_limits();
+    lim.shutdown_min_pnl      = -100;   // tight threshold
+    lim.shutdown_max_position = 1000;   // high enough not to trigger
+    RiskSystem risk(strat, oe, pos, lim);
+    risk.wire_callbacks();
+
+    CHECK(risk.is_shutdown() == false);
+
+    // Build up PNL: buy 10 @ 100 (realized = -1000), sell 5 @ 90 (realized = 450-1000 = -550)
+    // total_pnl = -550 + 0 unrealized = -550  < -100 threshold
+    pos.update_position(SIDE::BUY,  Quantity{10});
+    risk.get_pnl_tracker().on_fill(SIDE::BUY,  10, 100);
+    pos.update_position(SIDE::SELL, Quantity{5});
+    risk.get_pnl_tracker().on_fill(SIDE::SELL,  5,  90);
+
+    // total_pnl is already -550; fire the callback with a bogus order_id
+    // (order won't be found so pos/pnl aren't double-updated, but
+    //  check_shutdown_conditions() is still called unconditionally)
+    order_fill fake{};
+    fake.order_id = 99999;
+    oe.callbacks.on_fill(fake);
+
+    CHECK(risk.is_shutdown() == true);
+
+    // All subsequent check_order calls must be rejected
+    CHECK(risk.check_order(SIDE::BUY,  1, 100) == false);
+    CHECK(risk.check_order(SIDE::SELL, 1, 100) == false);
+}
+
+static void test_shutdown_position_breach() {
+    section("Emergency shutdown — |position| exceeds maximum");
+
+    PositionTracker  pos;
+    OrderEntryClient oe;
+    Strategy         strat(pos, oe);
+    RiskLimits       lim = make_test_limits();
+    lim.shutdown_min_pnl      = -1000000;  // very low — won't trigger
+    lim.shutdown_max_position = 5;         // tight threshold
+    RiskSystem risk(strat, oe, pos, lim);
+    risk.wire_callbacks();
+
+    CHECK(risk.is_shutdown() == false);
+
+    // Push position to 6 — above the shutdown threshold of 5
+    pos.update_position(SIDE::BUY, Quantity{6});
+
+    order_fill fake{};
+    fake.order_id = 99999;
+    oe.callbacks.on_fill(fake);
+
+    CHECK(risk.is_shutdown() == true);
+    CHECK(risk.check_order(SIDE::BUY,  1, 100) == false);
+}
+
+static void test_shutdown_not_triggered_within_limits() {
+    section("Emergency shutdown — not triggered when within limits");
+
+    PositionTracker  pos;
+    OrderEntryClient oe;
+    Strategy         strat(pos, oe);
+    RiskLimits       lim = make_test_limits();
+    lim.shutdown_min_pnl      = -100;
+    lim.shutdown_max_position = 10;
+    RiskSystem risk(strat, oe, pos, lim);
+    risk.wire_callbacks();
+
+    // Buy 5 @ 100, sell 5 @ 101 → realized PNL = +5 (above -100 threshold)
+    pos.update_position(SIDE::BUY,  Quantity{5});
+    risk.get_pnl_tracker().on_fill(SIDE::BUY,  5, 100);
+    pos.update_position(SIDE::SELL, Quantity{5});
+    risk.get_pnl_tracker().on_fill(SIDE::SELL, 5, 101);
+
+    order_fill fake{};
+    fake.order_id = 99999;
+    oe.callbacks.on_fill(fake);
+
+    CHECK(risk.is_shutdown() == false);
+}
+
 // ─── Part 2: live exchange tests ──────────────────────────────────────────────
 
 static void test_exposure_live(OrderEntryClient& oe) {
@@ -436,6 +525,11 @@ int main(int argc, char* argv[]) {
     test_check_order_position_limit();
     test_check_order_rate_limit();
     test_check_modify_logic();
+
+    // Part 1e — shutdown tests (no exchange needed)
+    test_shutdown_pnl_breach();
+    test_shutdown_position_breach();
+    test_shutdown_not_triggered_within_limits();
 
     // Part 2 — requires live exchange
     if (run_live) {

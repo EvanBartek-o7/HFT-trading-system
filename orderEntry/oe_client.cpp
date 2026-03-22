@@ -339,6 +339,15 @@ bool OrderEntryClient::sendModifyOrder(uint64_t order_id, SIDE side,
     return sendAll(&msg, sizeof(msg));
 }
 
+void OrderEntryClient::cancel_all_orders() {
+    for (const auto& [id, order] : orders_) {
+        if (order.state == OrderState::LIVE ||
+            order.state == OrderState::PARTIALLY_FILLED) {
+            sendDeleteOrder(id);
+        }
+    }
+}
+
 // ── Response dispatching ──────────────────────────────────────────────────────
 bool OrderEntryClient::pollResponse() {
     if (sock_ < 0) return false;

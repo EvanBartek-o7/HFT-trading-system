@@ -8,12 +8,7 @@ Strategy::Strategy(PositionTracker& pos, OrderEntryClient& oe)
 Strategy::~Strategy() {}
 
 void Strategy::cancel_all_orders() {
-    for (const auto& [id, order] : oe_.orders()) {
-        if (order.state == OrderState::LIVE ||
-            order.state == OrderState::PARTIALLY_FILLED) {
-            oe_.sendDeleteOrder(id);
-        }
-    }
+    oe_.cancel_all_orders();
 }
 
 void Strategy::shutdown() {

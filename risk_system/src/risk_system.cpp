@@ -25,6 +25,7 @@ void RiskSystem::wire_callbacks() {
             pos_.update_position(order->side, Quantity{f.quantity});
             pnl_.on_fill(order->side, f.quantity, f.price);
         }
+        check_shutdown_conditions();
     };
 }
 
@@ -43,6 +44,12 @@ void RiskSystem::update_market(int32_t best_bid, int32_t best_ask) {
 // ── Order validation ──────────────────────────────────────────────────────────
 
 bool RiskSystem::check_order(SIDE side, uint32_t qty, int32_t price) {
+
+    // (6) Reject everything once an emergency shutdown has been triggered
+    if (shutdown_triggered_) {
+        std::cerr << "[RISK] REJECT: system is shut down\n";
+        return false;
+    }
 
     // (i) Connection sanity — no point validating if we can't send
     if (!oe_.isConnected()) {
@@ -224,15 +231,31 @@ bool RiskSystem::check_modify(uint64_t order_id, SIDE side, uint32_t new_qty, in
     return check_order(side, static_cast<uint32_t>(delta), new_price);
 }
 
+// ── Emergency shutdown ────────────────────────────────────────────────────────
+
+void RiskSystem::check_shutdown_conditions() {
+    if (shutdown_triggered_) return;  // already shut down
+
+    int64_t total_pnl = pnl_.get_total_pnl();
+    int32_t pos       = static_cast<int32_t>(pos_.getPosition().raw());
+
+    if (total_pnl < limits_.shutdown_min_pnl) {
+        std::cerr << "[RISK] EMERGENCY SHUTDOWN: PNL=" << total_pnl
+                  << " below minimum=" << limits_.shutdown_min_pnl << "\n";
+        shutdown_triggered_ = true;
+        shutdown();
+    } else if (std::abs(pos) > limits_.shutdown_max_position) {
+        std::cerr << "[RISK] EMERGENCY SHUTDOWN: |position|=" << std::abs(pos)
+                  << " exceeds max=" << limits_.shutdown_max_position << "\n";
+        shutdown_triggered_ = true;
+        shutdown();
+    }
+}
+
 // ── Lifecycle ─────────────────────────────────────────────────────────────────
 
 void RiskSystem::cancel_all_orders() {
-    for (const auto& [id, order] : oe_.orders()) {
-        if (order.state == OrderState::LIVE ||
-            order.state == OrderState::PARTIALLY_FILLED) {
-            oe_.sendDeleteOrder(id);
-        }
-    }
+    oe_.cancel_all_orders();
 }
 
 void RiskSystem::shutdown() {

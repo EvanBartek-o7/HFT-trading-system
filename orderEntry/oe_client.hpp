@@ -90,6 +90,9 @@ public:
     bool sendModifyOrder(uint64_t order_id, SIDE side,
                          uint32_t quantity, int32_t price);
 
+    // Cancel all LIVE and PARTIALLY_FILLED orders
+    void cancel_all_orders();
+
     // for error injection testing — sends a possibly malformed new order with the given fields
     oe::new_order makeRawNewOrder(uint64_t order_id,
                                   uint32_t symbol,

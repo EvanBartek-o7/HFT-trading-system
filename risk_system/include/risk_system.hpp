@@ -25,6 +25,8 @@ struct RiskLimits {
     uint32_t max_orders_per_second; // (f) max orders sent in any 1-second window
     uint32_t max_orders_per_seq;    // (g) max orders sent per market-data seq update
     uint32_t max_unacked_orders;    // (h) max orders in PENDING state at once
+    int64_t  shutdown_min_pnl;      // (6) emergency stop if total_pnl drops below this
+    int32_t  shutdown_max_position; // (6) emergency stop if |position| exceeds this
 };
 
 // ── RiskSystem ────────────────────────────────────────────────────────────────
@@ -52,6 +54,9 @@ public:
     // Shut down: cancel all orders then signal strategy shutdown
     void shutdown();
 
+    // Returns true if an emergency shutdown has been triggered
+    bool is_shutdown() const { return shutdown_triggered_; }
+
     // Accessors for monitoring
     ExposureTracker& get_exposure_tracker() { return exposure_; }
     PNLTracker&      get_pnl_tracker()      { return pnl_; }
@@ -74,6 +79,10 @@ private:
     // (d) latest best bid/ask from market data
     int32_t best_bid_ = 0;
     int32_t best_ask_ = 0;
+
+    // (6) emergency shutdown state
+    bool shutdown_triggered_ = false;
+    void check_shutdown_conditions();
 };
 
 #endif // RISK_SYSTEM_HPP

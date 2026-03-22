@@ -1,5 +1,7 @@
 #include "oe_client.hpp"
 
+using namespace oe;
+
 #include <iostream>
 #include <fstream>
 #include <sstream>
