@@ -242,7 +242,9 @@ int main(int argc, char* argv[]) {
                                     << "). Waiting for next snapshot..." << std::endl;
                         }
                         
-                        // Clear snapshot buffer and wait for next one
+                        // BUG 3 FIX: clear poisoned order book state before retrying
+                        handler.clearBooks();
+                        
                         snap_buf_len = 0;
                         continue;
                     }

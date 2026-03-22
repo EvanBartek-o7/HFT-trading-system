@@ -40,6 +40,7 @@ public:
     
     void processPacket(const char* buffer, std::size_t length, bool is_replay);
     void processMessage(const char* buffer, MSG_TYPE msg_type, uint32_t seq_num, uint64_t timestamp, bool is_snapshot);
+    void clearBooks();
     void flushFiles();
     
     uint64_t getPacketCount() const { return packet_count_; }

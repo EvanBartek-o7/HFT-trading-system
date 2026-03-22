@@ -158,6 +158,12 @@ void MarketDataHandler::processMessage(const char* buffer, MSG_TYPE msg_type, ui
             
         case MSG_TYPE::NEW_ORDER: {
             const new_order* data = reinterpret_cast<const new_order*>(buffer);
+
+            // std::cout << is_snapshot << "\nNew message: order_id=" << data->order_id 
+            //               << ", symbol=" << data->symbol
+            //               << ", side=" << static_cast<int>(data->side)
+            //               << ", quantity=" << data->quantity 
+            //               << ", price=" << data->price << std::endl;
             
             auto it = books_.find(Symbol(data->symbol));
             if (it == books_.end()) {
@@ -171,6 +177,8 @@ void MarketDataHandler::processMessage(const char* buffer, MSG_TYPE msg_type, ui
         
         case MSG_TYPE::DELETE_ORDER: {
             const delete_order* data = reinterpret_cast<const delete_order*>(buffer);
+
+            std::cout << "Delete order: order_id=" << data->order_id << std::endl;
 
             bool found = false;
             for (auto& [_, book] : books_) {
@@ -191,6 +199,11 @@ void MarketDataHandler::processMessage(const char* buffer, MSG_TYPE msg_type, ui
         
         case MSG_TYPE::MODIFY_ORDER: {
             const modify_order* data = reinterpret_cast<const modify_order*>(buffer);
+
+            // std::cout << "Modify order: order_id=" << data->order_id 
+            //               << ", side=" << static_cast<int>(data->side)
+            //               << ", quantity=" << data->quantity 
+            //               << ", price=" << data->price << std::endl;
             
             bool found = false;
             for (auto& [_, book] : books_) {
@@ -211,6 +224,10 @@ void MarketDataHandler::processMessage(const char* buffer, MSG_TYPE msg_type, ui
 
         case MSG_TYPE::TRADE: {
             const trade* data = reinterpret_cast<const trade*>(buffer);
+
+            // std::cout << "Trade: order_id=" << data->order_id 
+            //               << ", quantity=" << data->quantity 
+            //               << ", price=" << data->price << std::endl;
             
             bool found = false;
             for (auto& [_, book] : books_) {
@@ -231,6 +248,11 @@ void MarketDataHandler::processMessage(const char* buffer, MSG_TYPE msg_type, ui
 
         case MSG_TYPE::TRADE_SUMMARY: {
             const trade_summary* data = reinterpret_cast<const trade_summary*>(buffer);
+
+            // std::cout << "Trade summary: symbol=" << data->symbol 
+            //               << ", aggressor=" << static_cast<int>(data->aggressor_side)
+            //               << ", total quantity=" << data->total_quantity
+            //               << ", last price=" << data->last_price << std::endl;
             
             // ONLY log trade summaries from the LIVE feed AFTER catching up
             if (!is_snapshot && caught_up_) {
@@ -266,4 +288,8 @@ void MarketDataHandler::processMessage(const char* buffer, MSG_TYPE msg_type, ui
             snapshots_file_.flush();
         }
     }
+}
+
+void MarketDataHandler::clearBooks() {
+    books_.clear();
 }
