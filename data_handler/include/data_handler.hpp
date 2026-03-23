@@ -38,9 +38,8 @@ public:
     MarketDataHandler(const std::string& snapshots_file, const std::string& trades_file);
     ~MarketDataHandler();
     
-    void processPacket(const char* buffer, std::size_t length, bool is_replay);
-    void processMessage(const char* buffer, MSG_TYPE msg_type, uint32_t seq_num, uint64_t timestamp, bool is_snapshot);
-    void flushFiles();
+    void processSnapshot(const char* buffer, std::size_t length);
+    void processLive(const char* buffer, std::size_t length);
     
     uint64_t getPacketCount() const { return packet_count_; }
     uint64_t getMessageCount() const { return message_count_; }
@@ -52,7 +51,9 @@ public:
 
     SeqNum last_live_seq_num_;
     SeqNum last_snapshot_seq_;
+    
     bool caught_up_ = false;
+    bool first_snap_processed = false;
 
 private:
     std::unordered_map<Symbol, OrderBook> books_;

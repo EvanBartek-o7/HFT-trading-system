@@ -91,10 +91,10 @@ int main(int argc, char* argv[]) {
         NetworkManager netManager;
         
         // Add multicast subscriptions
-        if (!netManager.addMulticast(argv[3], argv[4], argv[5])) {  // snapshot
+        if (!netManager.addMulticast(argv[1], argv[2], argv[5])) {  // live
             return 1;
         }
-        if (!netManager.addMulticast(argv[1], argv[2], argv[5])) {  // live
+        if (!netManager.addMulticast(argv[3], argv[4], argv[5])) {  // snapshot
             return 1;
         }
         
@@ -106,25 +106,77 @@ int main(int argc, char* argv[]) {
         std::cout << "\nListening for market data...\n";
         std::cout << "Press Ctrl+C to stop\n\n";
         
+        MarketDataHandler handler(snapshots_path, trades_path);
         const std::size_t BUFFER_SIZE = 65536;
-        char temp_buffer[BUFFER_SIZE];
+
+        // Store lives that were recorded before first snapshot packet and offset of each
+        char live_packets_buffer[BUFFER_SIZE];
+
+        // Track how many bytes and how many packets are queued in live_packets_buffer
+        std::size_t live_buffer_offset = 0;
         
         while (running) {
             int fd = -1;
-
-            // Temporary read buffer
             char temp_buffer[BUFFER_SIZE];
-            
-            // Read packet in from stream
+            memset(temp_buffer, 0, sizeof(temp_buffer));
+
             ssize_t bytes = netManager.poll(temp_buffer, BUFFER_SIZE, fd);
-            
-            // if (bytes > 0) {
-            //     std::cout << "Read " << bytes << std::endl;
-            //          for (int b = 0; b < bytes; ++b) {
-            //              printf("%hhx:", temp_buffer[b]);
-            //         }
-            //         std::cout << std::endl;
-            // }
+            const md_header* hdr = reinterpret_cast<const md_header*>(temp_buffer);
+
+            if (hdr->magic_number == MAGIC_NUMBER) {
+                if (!handler.isCaughtUp()) {
+                    // Store live packet to live_packets_buffer with it's length if orderBook not caught up
+                    const uint32_t pkt_len = static_cast<uint32_t>(bytes);
+
+                    if (live_buffer_offset + sizeof(pkt_len) + pkt_len <= sizeof(live_packets_buffer)) {
+                        std::memcpy(live_packets_buffer + live_buffer_offset, &pkt_len, sizeof(pkt_len));
+                        live_buffer_offset += sizeof(pkt_len);
+                        std::memcpy(live_packets_buffer + live_buffer_offset, temp_buffer, pkt_len);
+                        live_buffer_offset += pkt_len;
+
+                        if (debug_enable)
+                            std::cout << "[DEBUG] Queued live packet seq=" << hdr->seq_num
+                                    << " (" << pkt_len << " bytes)\n";
+                    } else {
+                        std::cerr << "[WARN] live_packets_buffer full, dropping seq="
+                                << hdr->seq_num << "\n";
+                    }
+                }
+                else {
+                    // Caught up, just process live packets in place
+                    std::cout << "Processing lives" << std::endl;
+                    handler.processLive(temp_buffer, bytes);
+                }
+            }
+            else if (hdr->magic_number == SNAPSHOT_MAGIC_NUMBER) {
+                if (!handler.first_snap_processed) {
+                    std::cout << "Snapshot Packet" << std::endl;
+                    handler.processSnapshot(temp_buffer, bytes);
+
+                    // Process any stored live packets from the buffer
+                    if (handler.isCaughtUp() && live_buffer_offset > 0) {
+                        std::size_t read_pos = 0;
+                        while (read_pos + sizeof(uint32_t) <= live_buffer_offset) {
+                            uint32_t q_len = 0;
+                            std::memcpy(&q_len, live_packets_buffer + read_pos, sizeof(q_len));
+                            read_pos += sizeof(q_len);
+
+                            if (read_pos + q_len > live_buffer_offset) {
+                                std::cerr << "[WARN] Corrupt queued packet, discarding queue\n";
+                                break;
+                            }
+
+                            std::cout << "Processing live_packets_buffer" << std::endl;
+                            handler.processLive(live_packets_buffer + read_pos, q_len);
+                            read_pos += q_len;
+                        }
+                        live_buffer_offset = 0;
+                    }   
+                } 
+                else {
+                    // std::cout << "Snapshot already processed" << std::endl;
+                }
+            } 
         }
         
     } catch (const std::exception& e) {
