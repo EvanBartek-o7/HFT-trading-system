@@ -48,7 +48,7 @@ bool NetworkManager::addMulticast(const char* mcast_ip, const char* mcast_port, 
     struct sockaddr_in addr;
     std::memset(&addr, 0, sizeof(addr));
     addr.sin_family = AF_INET;
-    addr.sin_addr.s_addr = htonl(INADDR_ANY);  // IMPORTANT: Bind to INADDR_ANY
+    addr.sin_addr.s_addr = inet_addr(mcast_ip);  // IMPORTANT: Bind to INADDR_ANY
     addr.sin_port = htons(std::atoi(mcast_port));
 
     if (bind(fd, (const sockaddr*)&addr, sizeof(addr)) < 0) {

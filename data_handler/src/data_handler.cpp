@@ -242,9 +242,9 @@ void MarketDataHandler::processLive(const char* buffer, std::size_t length) {
                                 << ask_qty   << ","
                                 << ask_price << "\n";
 
-                std::cout << "[OrderBook] " << symbol
-                        << " | Bid: " << bid_qty << " @ " << bid_price
-                        << " | Ask: " << ask_qty << " @ " << ask_price << "\n";
+                // std::cout << "[OrderBook] " << symbol
+                //         << " | Bid: " << bid_qty << " @ " << bid_price
+                //         << " | Ask: " << ask_qty << " @ " << ask_price << "\n";
             }
         }
         snapshots_file_.flush();
