@@ -90,6 +90,9 @@ int main(int argc, char* argv[]) {
         // Create network manager
         NetworkManager netManager;
 
+        // Order Entry
+        OrderEntryClient orderSender();
+
         // Document trades and orders
         const std::string snapshots_path = "../data/snapshots.csv";
         const std::string trades_path = "../data/trades.csv";
@@ -213,8 +216,12 @@ int main(int argc, char* argv[]) {
 
 
             // ORDER ENTRY
+            Symbol symbol = 1;
+            SIDE side = 1;
+            Quantity quantity = 200;
+            Price price, 400;
 
-
+            orderSender.sendNewOrder(symbol, side, quantity, price); //uint32_t symbol, SIDE side, uint32_t quantity, int32_t price, ORDER_FLAGS flags = ORDER_FLAGS::NONE);
         }
         
     } catch (const std::exception& e) {
