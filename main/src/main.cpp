@@ -89,12 +89,16 @@ int main(int argc, char* argv[]) {
     try {
         // Create network manager
         NetworkManager netManager;
+
+        // Document trades and orders
+        const std::string snapshots_path = "../data/snapshots.csv";
+        const std::string trades_path = "../data/trades.csv";
         
         // Add multicast subscriptions
-        if (!netManager.addMulticast(argv[3], argv[4], argv[5])) {  // snapshot
+        if (!netManager.addMulticast(argv[1], argv[2], argv[5])) {  // live
             return 1;
         }
-        if (!netManager.addMulticast(argv[1], argv[2], argv[5])) {  // live
+        if (!netManager.addMulticast(argv[3], argv[4], argv[5])) {  // snapshot
             return 1;
         }
         
@@ -103,254 +107,103 @@ int main(int argc, char* argv[]) {
             return 1;
         }
         
-        // Create market data handler
-        MarketDataHandler handler(snapshots_path, trades_path);
-        
         std::cout << "\nListening for market data...\n";
         std::cout << "Press Ctrl+C to stop\n\n";
         
+        MarketDataHandler handler(snapshots_path, trades_path);
         const std::size_t BUFFER_SIZE = 65536;
-        
-        // TWO SEPARATE BUFFERS
-        char snap_buffer[BUFFER_SIZE];
-        char live_buffer[BUFFER_SIZE];
-        
-        std::size_t snap_buf_len = 0;
-        std::size_t live_buf_len = 0;
-        
-        bool store_first_live_seq = true;
-        uint32_t first_live_seq_num = 0;
-        
-        int display_counter = 0;
-        int flush_counter = 0;
+
+        // Store lives that were recorded before first snapshot packet and offset of each
+        char live_packets_buffer[BUFFER_SIZE];
+
+        // Track how many bytes and how many packets are queued in live_packets_buffer
+        std::size_t live_buffer_offset = 0;
+        // After draining live_packets_buffer, record the last seq num replayed
+        uint32_t last_replayed_seq = 0;
         
         while (running) {
             int fd = -1;
-
-            // Temporary read buffer
             char temp_buffer[BUFFER_SIZE];
-            
-            // Read packet in from stream
+            memset(temp_buffer, 0, sizeof(temp_buffer));
+
             ssize_t bytes = netManager.poll(temp_buffer, BUFFER_SIZE, fd);
-            
+
             if (bytes > 0) {
-                // Determine stream type by magic number
-                bool is_snapshot = false;
-                bool is_live = false;
+                // PRINT PACKET 
+                // std::cout << "[RAW] fd=" << fd << " bytes=" << bytes << " | ";
+                // for (ssize_t b = 0; b < bytes; ++b) {
+                //     printf("%02hhx:", temp_buffer[b]);
+                // }
+                // std::cout << "\n";
 
-                if (bytes >= sizeof(uint64_t)) {
-                    uint64_t magic;
-                    std::memcpy(&magic, temp_buffer, sizeof(uint64_t));
-                    
-                    is_snapshot = (magic == SNAPSHOT_MAGIC_NUMBER);
-                    is_live = (magic == MAGIC_NUMBER);
-                }
+                const md_header* hdr = reinterpret_cast<const md_header*>(temp_buffer);
 
-                if (debug_enable) {
-                    std::cout << "Stream: " << (is_snapshot ? "SNAPSHOT" : (is_live ? "LIVE" : "UNKNOWN")) << std::endl;
-                }
+                if (hdr->magic_number == MAGIC_NUMBER) {
+                    if (!handler.isCaughtUp()) {
+                        // Store live packet to live_packets_buffer with it's length if orderBook not caught up
+                        const uint32_t pkt_len = static_cast<uint32_t>(bytes);
 
-                // Copy to appropriate buffer based on stream type
-                if (is_snapshot) {
-                    // Copy snapshot packet to snap_buffer
-                    if (snap_buf_len + sizeof(ssize_t) + bytes > BUFFER_SIZE) {
-                        std::cerr << "Warning: Snapshot buffer overflow, clearing buffer" << std::endl;
-                        snap_buf_len = 0;
-                    }
-                    
-                    // Store [length | packet bytes]
-                    memcpy(snap_buffer + snap_buf_len, &bytes, sizeof(ssize_t));
-                    snap_buf_len += sizeof(ssize_t);
-                    memcpy(snap_buffer + snap_buf_len, temp_buffer, bytes);
-                    snap_buf_len += bytes;
-                    
-                    if (debug_enable) {
-                        std::cout << "Buffered snapshot packet (" << bytes << " bytes), total buffer: " 
-                                  << snap_buf_len << " bytes" << std::endl;
-                    }
-                    
-                } else if (is_live) {
-                    // Copy live packet to live_buffer
-                    if (live_buf_len + sizeof(ssize_t) + bytes > BUFFER_SIZE) {
-                        std::cerr << "Warning: Live buffer overflow, clearing buffer" << std::endl;
-                        live_buf_len = 0;
-                    }
-                    
-                    // Store [length | packet bytes]
-                    memcpy(live_buffer + live_buf_len, &bytes, sizeof(ssize_t));
-                    live_buf_len += sizeof(ssize_t);
-                    memcpy(live_buffer + live_buf_len, temp_buffer, bytes);
-                    live_buf_len += bytes;
+                        if (live_buffer_offset + sizeof(pkt_len) + pkt_len <= sizeof(live_packets_buffer)) {
+                            std::memcpy(live_packets_buffer + live_buffer_offset, &pkt_len, sizeof(pkt_len));
+                            live_buffer_offset += sizeof(pkt_len);
+                            std::memcpy(live_packets_buffer + live_buffer_offset, temp_buffer, pkt_len);
+                            live_buffer_offset += pkt_len;
 
-                    if (store_first_live_seq) {
-                        // Read seq_num from offset 10 in md_header
-                        std::memcpy(&first_live_seq_num, temp_buffer + 10, sizeof(uint32_t));
-                        if (debug_enable) {
-                            std::cout << "First_live_seq_num: " << first_live_seq_num << std::endl;
+                            if (debug_enable)
+                                std::cout << "[DEBUG] Queued live packet seq=" << hdr->seq_num
+                                        << " (" << pkt_len << " bytes)\n";
+                        } else {
+                            std::cerr << "[WARN] live_packets_buffer full, dropping seq="
+                                    << hdr->seq_num << "\n";
                         }
-                        store_first_live_seq = false;
                     }
-                    
-                    if (debug_enable) {
-                        std::cout << "Buffered live packet (" << bytes << " bytes), total buffer: " 
-                                  << live_buf_len << " bytes" << std::endl;
+                    else {
+                        // Caught up, just process live packets in place
+                        if (hdr->seq_num.raw() <= last_replayed_seq) {
+                            if (debug_enable)
+                                std::cout << "[DEBUG] Skipping duplicate live seq=" 
+                                        << hdr->seq_num << " (already replayed)\n";
+                        } 
+                        else {
+                            handler.processLive(temp_buffer, bytes);
+                        }
                     }
                 }
+                else if (hdr->magic_number == SNAPSHOT_MAGIC_NUMBER) {
+                    if (!handler.isCaughtUp()) {
+                        std::cout << "Snapshot Packet" << std::endl;
+                        handler.processSnapshot(temp_buffer, bytes);
 
-                // ====================================================================
-                // PROCESSING LOGIC: Process snapshot buffer when we have snapshot data
-                // ====================================================================
-                if (!handler.isCaughtUp() && is_snapshot && snap_buf_len > 0) {
-                    if (debug_enable) {
-                        std::cout << "\n=== Processing Snapshot Buffer ===" << std::endl;
-                    }
-                    
-                    // Process all snapshot packets in buffer
-                    std::size_t snap_offset = 0;
-                    uint32_t snapshot_last_seq = 0;
-                    
-                    while (snap_offset < snap_buf_len) {
-                        ssize_t packet_len;
-                        if (snap_offset + sizeof(ssize_t) > snap_buf_len) break;
-                        
-                        memcpy(&packet_len, snap_buffer + snap_offset, sizeof(ssize_t));
-                        snap_offset += sizeof(ssize_t);
-                        
-                        if (snap_offset + packet_len > snap_buf_len) break;
-                        
-                        const char* packet_data = snap_buffer + snap_offset;
-                        
-                        // Process this snapshot packet
-                        handler.processPacket(packet_data, packet_len, true);
-                        
-                        // Update snapshot_last_seq from the most recent snapshot_info
-                        snapshot_last_seq = handler.getLastSnapshotSeq().raw();
-                        
-                        snap_offset += packet_len;
-                    }
-                    
-                    if (debug_enable) {
-                        std::cout << "Snapshot last_md_seq_num: " << snapshot_last_seq << std::endl;
-                        std::cout << "First buffered live seq_num: " << first_live_seq_num << std::endl;
-                    }
-                    
-                    // Check if snapshot is fresh enough
-                    if (snapshot_last_seq < first_live_seq_num) {
-                        if (debug_enable) {
-                            std::cout << "Snapshot is stale (last_seq=" << snapshot_last_seq 
-                                    << " < first_live=" << first_live_seq_num 
-                                    << "). Waiting for next snapshot..." << std::endl;
-                        }
-                        
-                        // BUG 3 FIX: clear poisoned order book state before retrying
-                        handler.clearBooks();
-                        
-                        snap_buf_len = 0;
-                        continue;
-                    }
-                    
-                    if (debug_enable) {
-                        std::cout << "Snapshot is fresh! Processing buffered live messages..." << std::endl;
-                    }
-                    
-                    // ====================================================================
-                    // Process live buffer starting from snapshot_last_seq + 1
-                    // ====================================================================
-                    std::size_t live_offset = 0;
-                    uint32_t processed_count = 0;
-                    
-                    while (live_offset < live_buf_len) {
-                        ssize_t packet_len;
-                        if (live_offset + sizeof(ssize_t) > live_buf_len) break;
-                        
-                        memcpy(&packet_len, live_buffer + live_offset, sizeof(ssize_t));
-                        live_offset += sizeof(ssize_t);
-                        
-                        if (live_offset + packet_len > live_buf_len) break;
-                        
-                        const char* packet_data = live_buffer + live_offset;
-                        
-                        // Check sequence number
-                        uint32_t packet_seq;
-                        if (packet_len >= 14) {
-                            std::memcpy(&packet_seq, packet_data + 10, sizeof(uint32_t));
-                            
-                            // Process packets with seq_num > snapshot_last_seq
-                            if (packet_seq > snapshot_last_seq) {
-                                handler.processPacket(packet_data, packet_len, false);
-                                processed_count++;
-                                if (debug_enable) {
-                                    std::cout << "Processing buffered live packet seq " << packet_seq << std::endl;
+                        // Process any stored live packets from the buffer
+                        if (handler.isCaughtUp() && live_buffer_offset > 0) {
+                            std::size_t read_pos = 0;
+                            while (read_pos + sizeof(uint32_t) <= live_buffer_offset) {
+                                uint32_t q_len = 0;
+                                std::memcpy(&q_len, live_packets_buffer + read_pos, sizeof(q_len));
+                                read_pos += sizeof(q_len);
+
+                                if (read_pos + q_len > live_buffer_offset) {
+                                    std::cerr << "[WARN] Corrupt queued packet, discarding queue\n";
+                                    break;
                                 }
-                            } else {
-                                if (debug_enable) {
-                                    std::cout << "Skipping buffered live packet seq " << packet_seq 
-                                            << " (already in snapshot)" << std::endl;
-                                }
+
+                                // Track seq num of each replayed packet
+                                const md_header* q_hdr = reinterpret_cast<const md_header*>(
+                                    live_packets_buffer + read_pos);
+                                last_replayed_seq = std::max(last_replayed_seq, static_cast<uint32_t>(q_hdr->seq_num));
+
+                                handler.processLive(live_packets_buffer + read_pos, q_len);
+                                read_pos += q_len;
                             }
+                            live_buffer_offset = 0;
                         }
-                        
-                        live_offset += packet_len;
-                    }
-                    
-                    if (debug_enable) {
-                        std::cout << "Processed " << processed_count << " buffered live packets" << std::endl;
-                    }
-                    std::cout << "Order book is now caught up!" << std::endl;
-                    
-                    // Clear both buffers
-                    snap_buf_len = 0;
-                    live_buf_len = 0;
-                    
-                    // Mark as caught up
-                    handler.caught_up_ = true;
-                }
-                // ====================================================================
-                // Once caught up: Process live packets immediately, ignore snapshots
-                // ====================================================================
-                else if (handler.isCaughtUp()) {
-                    if (is_live) {
-                        handler.processPacket(temp_buffer, bytes, false);
-                    } else if (is_snapshot) {
-                        if (debug_enable) {
-                            std::cout << "Ignoring snapshot packet (already caught up)" << std::endl;
-                        }
+                    } 
+                    else {
+                        // std::cout << "Snapshot already processed" << std::endl;
                     }
                 }
-
-                // Display order book periodically
-                if (handler.isCaughtUp()) {
-                    display_counter++;
-                    if (display_counter >= 10) {
-                        display_counter = 0;
-                        const auto& books = handler.getBooks();
-                        if (!books.empty()) {
-                            const auto& [symbol, book] = *books.begin();
-                            displayOrderBook(book, symbol);
-                            std::cout << "Packets: " << handler.getPacketCount()
-                                      << ", Messages: " << handler.getMessageCount()
-                                      << ", Last seq: " << handler.getLastLiveSeqNum() << "\n";
-                        }
-                    }
-                    
-                    // Flush CSV files periodically
-                    flush_counter++;
-                    if (flush_counter >= 100) {
-                        flush_counter = 0;
-                        handler.flushFiles();
-                    }
-                }
-                
-                //usleep(1000);  // Small delay to prevent CPU spinning
-            }
+            } 
         }
-
-        // Final flush before exit
-        handler.flushFiles();
-        
-        std::cout << "\nStopped. Packets: " << handler.getPacketCount()
-                  << ", Messages: " << handler.getMessageCount()
-                  << ", Last seq: " << handler.getLastLiveSeqNum() << "\n";
         
     } catch (const std::exception& e) {
         std::cerr << "Error: " << e.what() << std::endl;
