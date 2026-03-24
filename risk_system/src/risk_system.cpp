@@ -1,13 +1,264 @@
 #include "risk_system.hpp"
+#include "strategy.hpp"
+#include <iostream>
+#include <cmath>
+#include <cstdlib>
 
-RiskSystem::RiskSystem(Strategy& strat) :
-    strat_(strat)
+RiskSystem::RiskSystem(Strategy& strat, OrderEntryClient& oe, PositionTracker& pos, RiskLimits limits)
+    : strat_(strat)
+    , oe_(oe)
+    , pos_(pos)
+    , limits_(limits)
+    , exposure_(oe, pos)
+    , pnl_(pos)
+    , second_window_start_(std::chrono::steady_clock::now())
 {}
 
-RiskSystem::~RiskSystem() {
+RiskSystem::~RiskSystem() {}
 
+// ── Callback wiring ───────────────────────────────────────────────────────────
+
+void RiskSystem::wire_callbacks() {
+    oe_.callbacks.on_fill = [this](const order_fill& f) {
+        const TrackedOrder* order = oe_.getOrder(f.order_id);
+        if (order) {
+            pos_.update_position(order->side, Quantity{f.quantity});
+            pnl_.on_fill(order->side, f.quantity, f.price);
+        }
+        check_shutdown_conditions();
+    };
 }
-    
-void RiskSystem::risk_assessment() {
 
+// ── Market data updates ───────────────────────────────────────────────────────
+
+void RiskSystem::on_seq_update() {
+    orders_this_seq_ = 0;
+}
+
+void RiskSystem::update_market(int32_t best_bid, int32_t best_ask) {
+    best_bid_ = best_bid;
+    best_ask_ = best_ask;
+    pnl_.update_mark_price((best_bid + best_ask) / 2);
+}
+
+// ── Order validation ──────────────────────────────────────────────────────────
+
+bool RiskSystem::check_order(SIDE side, uint32_t qty, int32_t price) {
+
+    // (6) Reject everything once an emergency shutdown has been triggered
+    if (shutdown_triggered_) {
+        std::cerr << "[RISK] REJECT: system is shut down\n";
+        return false;
+    }
+
+    // (i) Connection sanity — no point validating if we can't send
+    if (!oe_.isConnected()) {
+        std::cerr << "[RISK] REJECT: not connected to exchange\n";
+        return false;
+    }
+
+    // (i) Zero-qty order is always invalid
+    if (qty == 0) {
+        std::cerr << "[RISK] REJECT: zero quantity\n";
+        return false;
+    }
+
+    // (a) Max qty per order
+    if (qty > limits_.max_order_qty) {
+        std::cerr << "[RISK] REJECT (a): qty=" << qty
+                  << " exceeds max_order_qty=" << limits_.max_order_qty << "\n";
+        return false;
+    }
+
+    // (b) Max outstanding qty per side
+    if (side == SIDE::BUY) {
+        uint64_t projected = (uint64_t)exposure_.get_outstanding_buy_qty() + qty;
+        if (projected > limits_.max_qty_per_side) {
+            std::cerr << "[RISK] REJECT (b): projected outstanding buy qty=" << projected
+                      << " exceeds max_qty_per_side=" << limits_.max_qty_per_side << "\n";
+            return false;
+        }
+    } else {
+        uint64_t projected = (uint64_t)exposure_.get_outstanding_sell_qty() + qty;
+        if (projected > limits_.max_qty_per_side) {
+            std::cerr << "[RISK] REJECT (b): projected outstanding sell qty=" << projected
+                      << " exceeds max_qty_per_side=" << limits_.max_qty_per_side << "\n";
+            return false;
+        }
+    }
+
+    // (c) Max exposure per side
+    if (side == SIDE::BUY) {
+        int64_t projected = exposure_.get_buy_exposure() + (int64_t)qty;
+        if (projected > limits_.max_exposure) {
+            std::cerr << "[RISK] REJECT (c): projected buy exposure=" << projected
+                      << " exceeds max_exposure=" << limits_.max_exposure << "\n";
+            return false;
+        }
+    } else {
+        int64_t projected = exposure_.get_sell_exposure() + (int64_t)qty;
+        if (projected > limits_.max_exposure) {
+            std::cerr << "[RISK] REJECT (c): projected sell exposure=" << projected
+                      << " exceeds max_exposure=" << limits_.max_exposure << "\n";
+            return false;
+        }
+    }
+
+    // (d) Valid price — basic bounds
+    if (price <= 0) {
+        std::cerr << "[RISK] REJECT (d): price=" << price << " must be positive\n";
+        return false;
+    }
+    if (price < limits_.min_price) {
+        std::cerr << "[RISK] REJECT (d): price=" << price
+                  << " below min_price=" << limits_.min_price << "\n";
+        return false;
+    }
+    if (price > limits_.max_price) {
+        std::cerr << "[RISK] REJECT (d): price=" << price
+                  << " above max_price=" << limits_.max_price << "\n";
+        return false;
+    }
+    // (d) Fat-finger: price must not be wildly outside current market
+    if (best_bid_ > 0 && best_ask_ > 0 && limits_.max_price_bands > 0.0) {
+        if (side == SIDE::BUY) {
+            int32_t ceiling = static_cast<int32_t>(best_ask_ * (1.0 + limits_.max_price_bands));
+            if (price > ceiling) {
+                std::cerr << "[RISK] REJECT (d): buy price=" << price
+                          << " more than " << (limits_.max_price_bands * 100) << "% above best_ask="
+                          << best_ask_ << " (ceiling=" << ceiling << ")\n";
+                return false;
+            }
+        } else {
+            int32_t floor = static_cast<int32_t>(best_bid_ * (1.0 - limits_.max_price_bands));
+            if (price < floor) {
+                std::cerr << "[RISK] REJECT (d): sell price=" << price
+                          << " more than " << (limits_.max_price_bands * 100) << "% below best_bid="
+                          << best_bid_ << " (floor=" << floor << ")\n";
+                return false;
+            }
+        }
+    }
+
+    // (e) Position at limit — reject orders that would increase |position|
+    int32_t pos = static_cast<int32_t>(pos_.getPosition().raw());
+    if (std::abs(pos) >= limits_.max_position) {
+        if (side == SIDE::BUY && pos >= 0) {
+            std::cerr << "[RISK] REJECT (e): position=" << pos
+                      << " already at max=" << limits_.max_position
+                      << ", cannot send more BUY orders\n";
+            return false;
+        }
+        if (side == SIDE::SELL && pos <= 0) {
+            std::cerr << "[RISK] REJECT (e): position=" << pos
+                      << " already at max short=" << -limits_.max_position
+                      << ", cannot send more SELL orders\n";
+            return false;
+        }
+    }
+
+    // (f) Orders per second rate limit
+    {
+        auto now = std::chrono::steady_clock::now();
+        auto elapsed = std::chrono::duration_cast<std::chrono::seconds>(
+            now - second_window_start_).count();
+        if (elapsed >= 1) {
+            second_window_start_ = now;
+            orders_this_second_  = 0;
+        }
+        if (orders_this_second_ >= limits_.max_orders_per_second) {
+            std::cerr << "[RISK] REJECT (f): " << orders_this_second_
+                      << " orders already sent this second (max="
+                      << limits_.max_orders_per_second << ")\n";
+            return false;
+        }
+        orders_this_second_++;
+    }
+
+    // (g) Orders per market-data seq update
+    if (orders_this_seq_ >= limits_.max_orders_per_seq) {
+        std::cerr << "[RISK] REJECT (g): " << orders_this_seq_
+                  << " orders already sent this seq update (max="
+                  << limits_.max_orders_per_seq << ")\n";
+        return false;
+    }
+    orders_this_seq_++;
+
+    // (h) Max un-acked (PENDING) orders
+    {
+        uint32_t pending_count = 0;
+        for (const auto& [id, order] : oe_.orders()) {
+            if (order.state == OrderState::PENDING)
+                pending_count++;
+        }
+        if (pending_count >= limits_.max_unacked_orders) {
+            std::cerr << "[RISK] REJECT (h): " << pending_count
+                      << " orders pending ACK (max=" << limits_.max_unacked_orders << ")\n";
+            return false;
+        }
+    }
+
+    return true;
+}
+
+// ── Modify validation ─────────────────────────────────────────────────────────
+
+bool RiskSystem::check_modify(uint64_t order_id, SIDE side, uint32_t new_qty, int32_t new_price) {
+    const TrackedOrder* order = oe_.getOrder(order_id);
+    if (!order) {
+        std::cerr << "[RISK] REJECT modify: order_id=" << order_id << " not found\n";
+        return false;
+    }
+    // Cannot modify a terminal order
+    if (order->state == OrderState::CANCELLED ||
+        order->state == OrderState::FILLED    ||
+        order->state == OrderState::REJECTED) {
+        std::cerr << "[RISK] REJECT modify: order_id=" << order_id
+                  << " is in terminal state\n";
+        return false;
+    }
+
+    // Compute qty delta against the remaining (unfilled) quantity
+    int64_t delta = static_cast<int64_t>(new_qty) - static_cast<int64_t>(order->remaining_qty);
+
+    if (delta <= 0) {
+        // Reducing or holding qty — exposure only improves; just check price + session
+        // Use qty=0 so check_order skips qty/exposure/position checks
+        return check_order(side, 0, new_price);
+    }
+
+    // Increasing qty — run full checks on the incremental delta
+    return check_order(side, static_cast<uint32_t>(delta), new_price);
+}
+
+// ── Emergency shutdown ────────────────────────────────────────────────────────
+
+void RiskSystem::check_shutdown_conditions() {
+    if (shutdown_triggered_) return;  // already shut down
+
+    int64_t total_pnl = pnl_.get_total_pnl();
+    int32_t pos       = static_cast<int32_t>(pos_.getPosition().raw());
+
+    if (total_pnl < limits_.shutdown_min_pnl) {
+        std::cerr << "[RISK] EMERGENCY SHUTDOWN: PNL=" << total_pnl
+                  << " below minimum=" << limits_.shutdown_min_pnl << "\n";
+        shutdown_triggered_ = true;
+        shutdown();
+    } else if (std::abs(pos) > limits_.shutdown_max_position) {
+        std::cerr << "[RISK] EMERGENCY SHUTDOWN: |position|=" << std::abs(pos)
+                  << " exceeds max=" << limits_.shutdown_max_position << "\n";
+        shutdown_triggered_ = true;
+        shutdown();
+    }
+}
+
+// ── Lifecycle ─────────────────────────────────────────────────────────────────
+
+void RiskSystem::cancel_all_orders() {
+    oe_.cancel_all_orders();
+}
+
+void RiskSystem::shutdown() {
+    cancel_all_orders();
+    strat_.shutdown();
 }

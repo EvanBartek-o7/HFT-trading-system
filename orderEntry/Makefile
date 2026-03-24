@@ -1,6 +1,7 @@
 CXX := clang++
 CXXFLAGS := -std=c++17 -Wall -Wextra -Wpedantic -g
 LDFLAGS  :=
+INCLUDES := -I../classes/include
 
 # ── Sources ────────────────────────────────────────────────────────────────
 CLIENT_SRC := oe_client.cpp
@@ -17,11 +18,11 @@ all: $(TEST_TARGET) $(SHELL_TARGET)
 
 # ── Test binary ─────────────────────────────────────────────────────────────
 $(TEST_TARGET): $(CLIENT_SRC) $(TEST_SRC)
-	$(CXX) $(CXXFLAGS) -o $@ $^ $(LDFLAGS)
+	$(CXX) $(CXXFLAGS) $(INCLUDES) -o $@ $^ $(LDFLAGS)
 
 # ── Interactive shell binary ────────────────────────────────────────────────
 $(SHELL_TARGET): $(CLIENT_SRC) $(SHELL_SRC)
-	$(CXX) $(CXXFLAGS) -o $@ $^ $(LDFLAGS)
+	$(CXX) $(CXXFLAGS) $(INCLUDES) -o $@ $^ $(LDFLAGS)
 
 # Convenience targets
 test: $(TEST_TARGET)
