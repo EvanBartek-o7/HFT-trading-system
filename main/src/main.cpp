@@ -203,6 +203,18 @@ int main(int argc, char* argv[]) {
                     }
                 }
             } 
+
+            // EVALUATION
+
+
+
+            // RISK
+
+
+
+            // ORDER ENTRY
+
+
         }
         
     } catch (const std::exception& e) {
