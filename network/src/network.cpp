@@ -128,7 +128,7 @@ ssize_t NetworkManager::poll(char* buf, std::size_t max_len, int& out_fd) {
 
     // Read from first ready socket
     for (int i = 0; i < nfds; ++i) {
-        ssize_t bytes = read(events[i].data.fd, buf, max_len);
+        ssize_t bytes = recv(events[i].data.fd, buf, max_len, 0);
 
         if (bytes > 0) {
             out_fd = events[i].data.fd;  // Set which socket we read from

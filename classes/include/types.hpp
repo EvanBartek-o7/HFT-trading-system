@@ -58,6 +58,11 @@ using Symbol = StrongType<uint32_t, SymbolTag>;
 using SeqNum = StrongType<uint32_t, struct SeqNumTag>;
 using Count = StrongType<size_t, struct CountTag>;
 
+enum class SIDE : uint8_t {
+    BUY  = 1,
+    SELL = 2,
+};
+
 // Hash support for use in unordered_map
 namespace std {
     template<typename T, typename Tag>

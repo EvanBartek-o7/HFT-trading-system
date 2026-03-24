@@ -250,3 +250,7 @@ void MarketDataHandler::processLive(const char* buffer, std::size_t length) {
         snapshots_file_.flush();
     }
 }
+
+void MarketDataHandler::clearBooks() {
+    books_.clear();
+}

@@ -11,14 +11,13 @@ PositionTracker::~PositionTracker() {
 
 }
     
-Quantity PositionTracker::UpdatePosition(SIDE side, Quantity qty_bought, Quantity qty_sold) {
-    if (side == BUY) {
-        total_qty_bought += qty_bought;
-        position_ += qty_bought;
-    }
-    else if (side == SELL) {
-        total_qty_sold += qty_sold;
-        position_ -= qty_sold;
+Quantity PositionTracker::update_position(SIDE side, Quantity qty) {
+    if (side == SIDE::BUY) {
+        total_qty_bought += qty;
+        position_ += qty;
+    } else if (side == SIDE::SELL) {
+        total_qty_sold += qty;
+        position_ -= qty;
     }
     return position_;
 }
