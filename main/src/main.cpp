@@ -89,6 +89,10 @@ int main(int argc, char* argv[]) {
     try {
         // Create network manager
         NetworkManager netManager;
+
+        // Document trades and orders
+        const std::string snapshots_path = "../data/snapshots.csv";
+        const std::string trades_path = "../data/trades.csv";
         
         // Add multicast subscriptions
         if (!netManager.addMulticast(argv[1], argv[2], argv[5])) {  // live
@@ -157,7 +161,7 @@ int main(int argc, char* argv[]) {
                 }
             }
             else if (hdr->magic_number == SNAPSHOT_MAGIC_NUMBER) {
-                if (!handler.first_snap_processed) {
+                if (!handler.isCaughtUp()) {
                     std::cout << "Snapshot Packet" << std::endl;
                     handler.processSnapshot(temp_buffer, bytes);
 

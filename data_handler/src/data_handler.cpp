@@ -10,18 +10,16 @@ MarketDataHandler::MarketDataHandler(const std::string& snapshots_file, const st
       caught_up_printed_(false), packet_count_(0), message_count_(0),
       snapshots_file_(snapshots_file), trades_file_(trades_file) {
 
-    snapshots_file_.open(snapshots_file, std::ios::out | std::ios::trunc);
     if (!snapshots_file_.is_open()) {
         throw std::runtime_error("Cannot open snapshots file: " + snapshots_file);
     }
-    snapshots_file_ << "Symbol,SeqNum,BidQty,BidPrice,AskQty,AskPrice\n";
+    snapshots_file_ << "SeqNum,OrderID,Symbol,SeqNum,BidQty,BidPrice,AskQty,AskPrice\n";
     snapshots_file_.flush();
-    
-    trades_file_.open(trades_file, std::ios::out | std::ios::trunc);
+
     if (!trades_file_.is_open()) {
         throw std::runtime_error("Cannot open trades file: " + trades_file);
     }
-    trades_file_ << "SeqNum,OrderID,Symbol,AggressorSide,TradeQty,TradePrice,Timestamp\n";
+    trades_file_ << "SeqNum,Symbol,AggressorSide,TradeQty,TradePrice,Timestamp\n";
     trades_file_.flush();
     
     std::cout << "CSV files initialized: " << snapshots_file << ", " << trades_file << std::endl;
@@ -91,6 +89,7 @@ void MarketDataHandler::processSnapshot(const char* buffer, std::size_t length) 
 void MarketDataHandler::processLive(const char* buffer, std::size_t length) {
     int num_packets = 0;
     std::size_t offset = 0;
+    OrderId order_id; // Only for printing purposes
     
     // Loop through each message and process them into order book
     while (offset < length) {
@@ -119,6 +118,7 @@ void MarketDataHandler::processLive(const char* buffer, std::size_t length) {
                     std::cout << "Skipping duplicate order: " << data->order_id << std::endl;
                 }
 
+                order_id = data->order_id;
                 offset += hdr->length;
                 num_packets++;
                 break;
@@ -141,6 +141,7 @@ void MarketDataHandler::processLive(const char* buffer, std::size_t length) {
                 }
 
                 std::cout << "Deleted Order: " << data->order_id << std::endl;
+                order_id = data->order_id;
                 offset += hdr->length;
                 num_packets++;
                 break;
@@ -163,6 +164,7 @@ void MarketDataHandler::processLive(const char* buffer, std::size_t length) {
                 }
 
                 std::cout << "Modified Order: " << data->order_id << std::endl;
+                order_id = data->order_id;
                 offset += sizeof(modify_order);
                 num_packets++;
                 break;
@@ -185,6 +187,7 @@ void MarketDataHandler::processLive(const char* buffer, std::size_t length) {
                 }
 
                 std::cout << "Trade: " << data->order_id << std::endl;
+                order_id = data->order_id;
                 offset += hdr->length;
                 num_packets++;
                 break;
@@ -201,6 +204,14 @@ void MarketDataHandler::processLive(const char* buffer, std::size_t length) {
                 std::cout << "Trade Summary" << std::endl;
                 offset += hdr->length;
                 num_packets++;
+
+                trades_file_ << hdr->seq_num << ","
+                 << data->symbol << ","
+                 << static_cast<int>(data->aggressor_side) << ","
+                 << data->total_quantity << ","
+                 << data->last_price << ","
+                 << hdr->timestamp << "\n";
+                trades_file_.flush();
                 break;
             }
             
@@ -209,5 +220,33 @@ void MarketDataHandler::processLive(const char* buffer, std::size_t length) {
                 std::cerr << "Warning: SNAPSHOT_INFO should not reach processMessage" << std::endl;
                 break;
         }
+
+        // Write top-of-book snapshot to CSV and print to console for each symbol
+        for (const auto& [symbol, book] : books_) {
+            const auto& bids = book.getBids();
+            const auto& asks = book.getAsks();
+
+            // Best bid = highest bid = first entry (descending map)
+            // Best ask = lowest ask = first entry (ascending map)
+            Price    bid_price = bids.empty() ? Price(0) : bids.begin()->first;
+            Quantity bid_qty   = bids.empty() ? Quantity(0) : bids.begin()->second.total_quantity;
+            Price    ask_price = asks.empty() ? Price(0) : asks.begin()->first;
+            Quantity ask_qty   = asks.empty() ? Quantity(0) : asks.begin()->second.total_quantity;
+
+            if (order_id.raw() != 0) {
+                snapshots_file_ << hdr->seq_num << ","
+                                << order_id.raw() << ","
+                                << symbol << ","
+                                << bid_qty   << ","
+                                << bid_price << ","
+                                << ask_qty   << ","
+                                << ask_price << "\n";
+
+                std::cout << "[OrderBook] " << symbol
+                        << " | Bid: " << bid_qty << " @ " << bid_price
+                        << " | Ask: " << ask_qty << " @ " << ask_price << "\n";
+            }
+        }
+        snapshots_file_.flush();
     }
 }
