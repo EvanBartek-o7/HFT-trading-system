@@ -6,9 +6,10 @@
 #include <cstring>
 
 MarketDataHandler::MarketDataHandler(const std::string& snapshots_file, const std::string& trades_file)
-    : last_live_seq_num_(0), caught_up_(false), 
-      caught_up_printed_(false), packet_count_(0), message_count_(0) {
-    
+    : last_live_seq_num_(0), caught_up_(false),
+      caught_up_printed_(false), packet_count_(0), message_count_(0),
+      snapshots_file_(snapshots_file), trades_file_(trades_file) {
+
     snapshots_file_.open(snapshots_file, std::ios::out | std::ios::trunc);
     if (!snapshots_file_.is_open()) {
         throw std::runtime_error("Cannot open snapshots file: " + snapshots_file);
@@ -88,18 +89,17 @@ void MarketDataHandler::processSnapshot(const char* buffer, std::size_t length) 
 }
 
 void MarketDataHandler::processLive(const char* buffer, std::size_t length) {
+    int num_packets = 0;
     std::size_t offset = 0;
     
     // Loop through each message and process them into order book
     while (offset < length) {
         const md_header* hdr = reinterpret_cast<const md_header*>(buffer + offset);
 
-        std::cout << static_cast<int>(hdr->msg_type) << std::endl;
-
         switch (hdr->msg_type) {
             case MSG_TYPE::HEARTBEAT:
                 // Nothing to do
-                offset += sizeof(md_header);
+                offset += hdr->length;
                 break;
                 
             case MSG_TYPE::NEW_ORDER: {
@@ -109,10 +109,18 @@ void MarketDataHandler::processLive(const char* buffer, std::size_t length) {
                 if (it == books_.end()) {
                     it = books_.emplace(Symbol(data->symbol), OrderBook(Symbol(data->symbol))).first;
                 }
-                it->second.addOrder(OrderId(data->order_id), data->side, Quantity(data->quantity), Price(data->price));
+                
+                // Check if order already exists before adding
+                if (!it->second.hasOrder(OrderId(data->order_id))) {
+                    it->second.addOrder(OrderId(data->order_id), data->side, 
+                                       Quantity(data->quantity), Price(data->price));
+                    std::cout << "New Order: " << data->order_id << std::endl;
+                } else {
+                    std::cout << "Skipping duplicate order: " << data->order_id << std::endl;
+                }
 
-                std::cout << "New Order: " << data->order_id << std::endl;
-                offset += sizeof(new_order);
+                offset += hdr->length;
+                num_packets++;
                 break;
             }
             
@@ -133,7 +141,8 @@ void MarketDataHandler::processLive(const char* buffer, std::size_t length) {
                 }
 
                 std::cout << "Deleted Order: " << data->order_id << std::endl;
-                offset += sizeof(delete_order);
+                offset += hdr->length;
+                num_packets++;
                 break;
             }
             
@@ -155,6 +164,7 @@ void MarketDataHandler::processLive(const char* buffer, std::size_t length) {
 
                 std::cout << "Modified Order: " << data->order_id << std::endl;
                 offset += sizeof(modify_order);
+                num_packets++;
                 break;
             }
 
@@ -175,7 +185,8 @@ void MarketDataHandler::processLive(const char* buffer, std::size_t length) {
                 }
 
                 std::cout << "Trade: " << data->order_id << std::endl;
-                offset += sizeof(trade);
+                offset += hdr->length;
+                num_packets++;
                 break;
             }
 
@@ -188,7 +199,8 @@ void MarketDataHandler::processLive(const char* buffer, std::size_t length) {
                             << hdr->timestamp << "\n";
 
                 std::cout << "Trade Summary" << std::endl;
-                offset += sizeof(trade_summary);
+                offset += hdr->length;
+                num_packets++;
                 break;
             }
             

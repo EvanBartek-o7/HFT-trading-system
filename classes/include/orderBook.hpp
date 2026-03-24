@@ -39,6 +39,7 @@ public:
     Symbol getSymbol() const { return symbol_; }
     const std::map<Price, PriceLevel, std::greater<Price>>& getBids() const { return bids_; }
     const std::map<Price, PriceLevel, std::less<Price>>& getAsks() const { return asks_; }
+    
 
 private:
     Symbol symbol_;
