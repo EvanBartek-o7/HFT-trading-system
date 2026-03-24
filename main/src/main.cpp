@@ -114,6 +114,8 @@ int main(int argc, char* argv[]) {
 
         // Track how many bytes and how many packets are queued in live_packets_buffer
         std::size_t live_buffer_offset = 0;
+        // After draining live_packets_buffer, record the last seq num replayed
+        uint32_t last_replayed_seq = 0;
         
         while (running) {
             int fd = -1;
@@ -144,8 +146,14 @@ int main(int argc, char* argv[]) {
                 }
                 else {
                     // Caught up, just process live packets in place
-                    std::cout << "Processing lives" << std::endl;
-                    handler.processLive(temp_buffer, bytes);
+                    if (hdr->seq_num.raw() <= last_replayed_seq) {
+                        if (debug_enable)
+                            std::cout << "[DEBUG] Skipping duplicate live seq=" 
+                                    << hdr->seq_num << " (already replayed)\n";
+                    } 
+                    else {
+                        handler.processLive(temp_buffer, bytes);
+                    }
                 }
             }
             else if (hdr->magic_number == SNAPSHOT_MAGIC_NUMBER) {
@@ -166,12 +174,16 @@ int main(int argc, char* argv[]) {
                                 break;
                             }
 
-                            std::cout << "Processing live_packets_buffer" << std::endl;
+                            // Track seq num of each replayed packet
+                            const md_header* q_hdr = reinterpret_cast<const md_header*>(
+                                live_packets_buffer + read_pos);
+                            last_replayed_seq = std::max(last_replayed_seq, static_cast<uint32_t>(q_hdr->seq_num));
+
                             handler.processLive(live_packets_buffer + read_pos, q_len);
                             read_pos += q_len;
                         }
                         live_buffer_offset = 0;
-                    }   
+                    }
                 } 
                 else {
                     // std::cout << "Snapshot already processed" << std::endl;
