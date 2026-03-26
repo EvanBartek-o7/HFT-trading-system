@@ -54,9 +54,6 @@ int query_volume(uint32_t target_symbol, uint32_t start_seq, uint32_t end_seq) {
         std::getline(ss, token, ',');
         uint32_t seq_num = std::stoul(token);
 
-        // OrderID (skip)
-        std::getline(ss, token, ',');
-
         // Symbol
         std::getline(ss, token, ',');
         uint32_t symbol = std::stoul(token);
