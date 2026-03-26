@@ -121,6 +121,9 @@ int main(int argc, char* argv[]) {
         // After draining live_packets_buffer, record the last seq num replayed
         uint32_t last_replayed_seq = 0;
         
+        // For checking gaps in sequence numbers, different from last_replayed_seq
+        uint32_t last_live_seq = 0;
+        
         while (running) {
             int fd = -1;
             char temp_buffer[BUFFER_SIZE];
@@ -201,6 +204,21 @@ int main(int argc, char* argv[]) {
                     else {
                         // std::cout << "Snapshot already processed" << std::endl;
                     }
+                }
+
+                // Check if previous sequence number was skipped
+                if (hdr->magic_number == MAGIC_NUMBER && handler.isCaughtUp()) {
+                    uint32_t cur_seq = static_cast<uint32_t>(hdr->seq_num);
+
+                    if (last_live_seq != 0 && cur_seq != last_live_seq + 1) {
+                        std::cerr << "[WARN] Sequence gap detected: expected seq="
+                                << (last_live_seq + 1)
+                                << " but got seq=" << cur_seq
+                                << " (missed " << (cur_seq - last_live_seq - 1) << " packets)\n";
+                        // Could trigger re-subscription to snapshot here to re-sync
+                    }
+
+                    last_live_seq = cur_seq;
                 }
             } 
         }
