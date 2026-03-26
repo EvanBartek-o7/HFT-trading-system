@@ -95,6 +95,7 @@ void MarketDataHandler::processLive(const char* buffer, std::size_t length) {
     while (offset < length) {
         const md_header* hdr = reinterpret_cast<const md_header*>(buffer + offset);
 
+        std::cout << "got seq" << hdr->seq_num.raw() << std::endl; 
         switch (hdr->msg_type) {
             case MSG_TYPE::HEARTBEAT:
                 // Nothing to do
