@@ -10,6 +10,13 @@ void signalHandler(int) {
     running = 0;
 }
 
+const OrderBook* getBook(const MarketDataHandler& handler, Symbol symbol_id) {
+    const auto& books = handler.getBooks();
+    auto it = books.find(symbol_id);
+    if (it == books.end()) return nullptr;
+    return &it->second;
+}
+
 void displayOrderBook(const OrderBook& book, Symbol symbol) {
     std::cout << "\n" << std::string(50, '=') << "\n";
     std::cout << ">>> SYMBOL: " << symbol << " <<<\n";
@@ -87,11 +94,10 @@ int main(int argc, char* argv[]) {
     }
     
     try {
+        /* NETWORK AND PACKET PROCESSING */
+
         // Create network manager
         NetworkManager netManager;
-
-        // Order Entry
-        OrderEntryClient orderSender;
 
         // Document trades and orders
         const std::string snapshots_path = "../data/snapshots.csv";
@@ -113,7 +119,6 @@ int main(int argc, char* argv[]) {
         std::cout << "\nListening for market data...\n";
         std::cout << "Press Ctrl+C to stop\n\n";
         
-        MarketDataHandler handler(snapshots_path, trades_path);
         const std::size_t BUFFER_SIZE = 65536;
 
         // Store lives that were recorded before first snapshot packet and offset of each
@@ -127,7 +132,48 @@ int main(int argc, char* argv[]) {
         // For checking gaps in sequence numbers, different from last_replayed_seq
         uint32_t last_live_seq = 0;
 
+        // Data Handler
+        MarketDataHandler handler(snapshots_path, trades_path);
+
+        /* RISK CHECK (CHANGE TO HAVE ONE PER SYMBOL) */
+
+        // Position Tracking Objects
+        OrderEntryClient orderSender;
+
+        PositionTracker positionGold;
+        PNLTracker pnlGold(positionGold);
+
+        PositionTracker positionBlue;
+        PNLTracker pnlBlue(positionBlue);
+
+        // Strategy
+        Strategy basicArbitrageGold(positionGold, orderSender);
+        Strategy basicArbitrageBlue(positionBlue, orderSender);
+
+        // Risk System
+        RiskLimits riskLimits {
+            .max_order_qty        = 1000,
+            .max_qty_per_side     = 5000,
+            .max_exposure         = 100000,
+            .min_price            = 1,
+            .max_price            = 999999,
+            .max_price_bands      = 0.05,
+            .max_position         = 10000,
+            .max_orders_per_second = 50,
+            .max_orders_per_seq   = 5,
+            .max_unacked_orders   = 20,
+            .shutdown_min_pnl     = -50000,
+            .shutdown_max_position = 15000,
+        };
+
+        RiskSystem riskCheckerGold(basicArbitrageGold, orderSender, positionGold, riskLimits);
+        RiskSystem riskCheckerBlue(basicArbitrageBlue, orderSender, positionBlue, riskLimits);
+
+        riskCheckerGold.wire_callbacks();
+        riskCheckerBlue.wire_callbacks();   
+
         // Connect to the exchange through TCP to send orders
+        int orderTester = 0;
         if (!orderSender.connect()) {
             throw std::runtime_error("Failed to connect order sender to exchange."); 
         }
@@ -228,13 +274,49 @@ int main(int argc, char* argv[]) {
 
                     last_live_seq = cur_seq;
                 }
+
+                // EVALUATION
+
+                // STRATEGY
+
+                // RISK
+
+                const OrderBook* bookBlue = getBook(handler, Symbol(2));
+                riskCheckerBlue.on_seq_update();
+                if (!bookBlue) {
+                    std::cerr << "[WARN] Book for symbol 2 not found\n";
+                    continue;  // or return, depending on context
+                }
+                auto [bid_qty, bid_price, ask_qty, ask_price] = bookBlue->getBestBidAsk();
+                riskCheckerBlue.update_market(bid_price.raw(), ask_price.raw());
+
+                // SEND ORDER
+                if (handler.isCaughtUp()) {
+                    if (orderTester == 20) {
+                        Price new_order_prc = Price(1000);
+                        Quantity new_order_qty = Quantity(1000);
+                        bool valid_send = riskCheckerBlue.check_order(SIDE::SELL, new_order_qty.raw(), new_order_prc.raw());
+
+                        if (valid_send) {
+                            uint64_t our_new_order = orderSender.sendNewOrder(2, SIDE::SELL, new_order_qty.raw(), new_order_prc.raw());
+                        }
+                        
+                        orderTester = 0;
+                    }
+                    else 
+                        orderTester++;
+                }
             } 
         }
+
+        // Disconnect order sender
+        std::cout << std::endl << "Disconnecting sender from exchange..." << std::endl;
+        orderSender.disconnect();
         
     } catch (const std::exception& e) {
         std::cerr << "Error: " << e.what() << std::endl;
         return 1;
     }
-    
+
     return 0;
 }

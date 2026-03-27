@@ -45,10 +45,10 @@ void MarketDataHandler::processSnapshot(const char* buffer, std::size_t length) 
             const snapshot_info* snap_info = reinterpret_cast<const snapshot_info*>(buffer + offset);
             last_snapshot_seq_ = SeqNum(snap_info->last_md_seq_num);
 
-            std::cout << "Snapshot info: symbol=" << snap_info->symbol
-                      << ", bids="       << snap_info->bid_count
-                      << ", asks="       << snap_info->ask_count
-                      << ", target_seq=" << snap_info->last_md_seq_num << std::endl;
+            // std::cout << "Snapshot info: symbol=" << snap_info->symbol
+            //           << ", bids="       << snap_info->bid_count
+            //           << ", asks="       << snap_info->ask_count
+            //           << ", target_seq=" << snap_info->last_md_seq_num << std::endl;
 
             first_snap_processed = true;
             offset += sizeof(snapshot_info);
@@ -82,7 +82,7 @@ void MarketDataHandler::processSnapshot(const char* buffer, std::size_t length) 
     // Only mark caught up once we've seen a full snapshot packet with orders
     if (first_snap_processed && has_orders) {
         caught_up_ = true;
-        std::cout << "Caught up at snapshot seq=" << last_snapshot_seq_ << "\n";
+        // std::cout << "Caught up at snapshot seq=" << last_snapshot_seq_ << "\n";
     }
 }
 
@@ -113,9 +113,9 @@ void MarketDataHandler::processLive(const char* buffer, std::size_t length) {
                 if (!it->second.hasOrder(OrderId(data->order_id))) {
                     it->second.addOrder(OrderId(data->order_id), data->side, 
                                        Quantity(data->quantity), Price(data->price));
-                    std::cout << "New Order: " << data->order_id << std::endl;
+                    // std::cout << "New Order: " << data->order_id << std::endl;
                 } else {
-                    std::cout << "Skipping duplicate order: " << data->order_id << std::endl;
+                    // std::cout << "Skipping duplicate order: " << data->order_id << std::endl;
                 }
 
                 order_id = data->order_id;
@@ -140,7 +140,7 @@ void MarketDataHandler::processLive(const char* buffer, std::size_t length) {
                     std::cerr << "Warning: Order ID " << data->order_id << " not found for deletion" << std::endl;
                 }
 
-                std::cout << "Deleted Order: " << data->order_id << std::endl;
+                // std::cout << "Deleted Order: " << data->order_id << std::endl;
                 order_id = data->order_id;
                 offset += hdr->length;
                 num_packets++;
@@ -163,7 +163,7 @@ void MarketDataHandler::processLive(const char* buffer, std::size_t length) {
                     std::cerr << "Warning: Order ID " << data->order_id << " not found for modification" << std::endl;
                 }
 
-                std::cout << "Modified Order: " << data->order_id << std::endl;
+                // std::cout << "Modified Order: " << data->order_id << std::endl;
                 order_id = data->order_id;
                 offset += sizeof(modify_order);
                 num_packets++;
@@ -186,7 +186,7 @@ void MarketDataHandler::processLive(const char* buffer, std::size_t length) {
                     std::cerr << "Warning: Order ID " << data->order_id << " not found for trade" << std::endl;
                 }
 
-                std::cout << "Trade: " << data->order_id << std::endl;
+                // std::cout << "Trade: " << data->order_id << std::endl;
                 order_id = data->order_id;
                 offset += hdr->length;
                 num_packets++;
@@ -196,7 +196,7 @@ void MarketDataHandler::processLive(const char* buffer, std::size_t length) {
             case MSG_TYPE::TRADE_SUMMARY: {
                 const trade_summary* data = reinterpret_cast<const trade_summary*>(buffer + offset);
 
-                std::cout << "Trade Summary" << std::endl;
+                // std::cout << "Trade Summary" << std::endl;
                 offset += hdr->length;
                 num_packets++;
 
