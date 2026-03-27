@@ -147,8 +147,8 @@ int main(int argc, char* argv[]) {
         PNLTracker pnlBlue(positionBlue);
 
         // Strategy
-        Strategy basicArbitrageGold(positionGold, orderSender);
-        Strategy basicArbitrageBlue(positionBlue, orderSender);
+        Strategy marketMakerGold(positionGold, orderSender);
+        Strategy marketMakerBlue(positionBlue, orderSender);
 
         // Risk System
         RiskLimits riskLimits {
