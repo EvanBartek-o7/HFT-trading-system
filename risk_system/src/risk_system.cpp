@@ -4,12 +4,12 @@
 #include <cmath>
 #include <cstdlib>
 
-RiskSystem::RiskSystem(Strategy& strat, OrderEntryClient& oe, PositionTracker& pos, RiskLimits limits)
+RiskSystem::RiskSystem(Strategy& strat, OrderEntryClient& oe, PositionTracker& pos, ExposureTracker& exposure, RiskLimits limits)
     : strat_(strat)
     , oe_(oe)
     , pos_(pos)
+    , exposure_(exposure)
     , limits_(limits)
-    , exposure_(oe, pos)
     , pnl_(pos)
     , second_window_start_(std::chrono::steady_clock::now())
 {}
