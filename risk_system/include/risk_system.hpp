@@ -32,7 +32,7 @@ struct RiskLimits {
 // ── RiskSystem ────────────────────────────────────────────────────────────────
 class RiskSystem {
 public:
-    RiskSystem(Strategy& strat, OrderEntryClient& oe, PositionTracker& pos, RiskLimits limits);
+    RiskSystem(Strategy& strat, OrderEntryClient& oe, PositionTracker& pos, ExposureTracker& exposure, RiskLimits limits);
     ~RiskSystem();
 
     // Wire OEClient callbacks to update PositionTracker and PNLTracker on fills

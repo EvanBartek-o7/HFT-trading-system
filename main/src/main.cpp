@@ -1,5 +1,40 @@
 #include "main.hpp"
 
+// Strategy Parameters
+MMParams params {
+    .base_qty        = 10,
+    .max_qty         = 50,
+    .depth_levels    = 5,
+    .min_book_qty    = 20,
+
+    .max_position    = 100,
+    .skew_threshold  = 20,
+    .skew_factor     = 0.1,
+
+    .slope_factor    = 0.5,
+    .slope_threshold = 0.2,
+
+    .min_edge        = 1,
+    .max_edge        = 5,
+    .stale_ticks     = 2,
+};
+
+// Risk System
+RiskLimits riskLimits {
+    .max_order_qty        = 1000,
+    .max_qty_per_side     = 5000,
+    .max_exposure         = 100000,
+    .min_price            = 1,
+    .max_price            = 999999,
+    .max_price_bands      = 0.05,
+    .max_position         = 10000,
+    .max_orders_per_second = 50,
+    .max_orders_per_seq   = 5,
+    .max_unacked_orders   = 20,
+    .shutdown_min_pnl     = -50000,
+    .shutdown_max_position = 15000,
+};
+
 // Global flag for graceful shutdown
 volatile sig_atomic_t running = 1;
 
@@ -142,32 +177,19 @@ int main(int argc, char* argv[]) {
 
         PositionTracker positionGold;
         PNLTracker pnlGold(positionGold);
+        ExposureTracker exposureGold(orderSender, positionGold);
 
         PositionTracker positionBlue;
         PNLTracker pnlBlue(positionBlue);
+        ExposureTracker exposureBlue(orderSender, positionBlue);
 
-        // Strategy
-        Strategy marketMakerGold(positionGold, orderSender);
-        Strategy marketMakerBlue(positionBlue, orderSender);
+        // Strategy 
+        Strategy marketMakerGold(positionGold, orderSender, params, exposureGold);
+        Strategy marketMakerBlue(positionBlue, orderSender, params, exposureBlue);
 
         // Risk System
-        RiskLimits riskLimits {
-            .max_order_qty        = 1000,
-            .max_qty_per_side     = 5000,
-            .max_exposure         = 100000,
-            .min_price            = 1,
-            .max_price            = 999999,
-            .max_price_bands      = 0.05,
-            .max_position         = 10000,
-            .max_orders_per_second = 50,
-            .max_orders_per_seq   = 5,
-            .max_unacked_orders   = 20,
-            .shutdown_min_pnl     = -50000,
-            .shutdown_max_position = 15000,
-        };
-
-        RiskSystem riskCheckerGold(basicArbitrageGold, orderSender, positionGold, riskLimits);
-        RiskSystem riskCheckerBlue(basicArbitrageBlue, orderSender, positionBlue, riskLimits);
+        RiskSystem riskCheckerGold(marketMakerGold, orderSender, positionGold, exposureGold, riskLimits);
+        RiskSystem riskCheckerBlue(marketMakerBlue, orderSender, positionBlue, exposureBlue, riskLimits);
 
         riskCheckerGold.wire_callbacks();
         riskCheckerBlue.wire_callbacks();   
@@ -286,13 +308,21 @@ int main(int argc, char* argv[]) {
 
                 const OrderBook* bookBlue = getBook(handler, Symbol(2));
                 riskCheckerBlue.on_seq_update();
+
                 if (!bookBlue) {
                     std::cerr << "[WARN] Book for symbol 2 not found\n";
-                    continue;  // or return, depending on context
+                    continue;
                 }
-                auto [bid_qty, bid_price, ask_qty, ask_price] = bookBlue->getBestBidAsk();
-                riskCheckerBlue.update_market(bid_price.raw(), ask_price.raw());
 
+                auto [bid_qty, bid_price, ask_qty, ask_price] = bookBlue->getBestBidAsk();
+
+                // Guard against empty book before passing to risk system
+                if (bid_price.raw() == 0 || ask_price.raw() == 0) {
+                    std::cerr << "[WARN] Book for symbol 2 has no bids or asks yet\n";
+                    continue;
+                }
+                riskCheckerBlue.update_market(bid_price.raw(), ask_price.raw());
+                
                 // SEND ORDER
                 if (handler.isCaughtUp()) {
                     if (orderTester == 20) {

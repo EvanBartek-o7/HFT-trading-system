@@ -1,14 +1,192 @@
 #include "strategy.hpp"
+#include <iostream>
+#include <cmath>
+#include <algorithm>
 
-Strategy::Strategy(PositionTracker& pos, OrderEntryClient& oe)
+// ── Constructor / Destructor ──────────────────────────────────────────────────
+
+Strategy::Strategy(PositionTracker& pos, OrderEntryClient& oe, MMParams params, ExposureTracker& exposure)
     : position_(pos)
     , oe_(oe)
+    , params_(params)
+    , exposure_(exposure)
 {}
 
 Strategy::~Strategy() {}
 
+// ── Main entry point ──────────────────────────────────────────────────────────
+
+void Strategy::on_market_update(uint32_t symbol, const OrderBook& book) {
+    // Sample depth on both sides
+    auto [bid_depth, ask_depth] = sampleDepth(book);
+
+    // Not enough liquidity — pull quotes and wait
+    if (bid_depth + ask_depth < params_.min_book_qty) {
+        cancelQuotes(symbol);
+        return;
+    }
+
+    // Get best bid/ask
+    const auto& bids = book.getBids();
+    const auto& asks = book.getAsks();
+    if (bids.empty() || asks.empty()) {
+        cancelQuotes(symbol);
+        return;
+    }
+
+    Price best_bid = bids.begin()->first;
+    Price best_ask = asks.begin()->first;
+    Price raw_mid  = Price((best_bid.raw() + best_ask.raw()) / 2);
+
+    // Compute slope and adjust mid
+    double slope      = calcSlope(bid_depth, ask_depth);
+    Price  adj_mid    = adjustMid(raw_mid, slope);
+
+    // Compute edge and qty
+    int32_t  pos  = static_cast<int32_t>(position_.getPosition().raw());
+    uint32_t edge = calcEdge(pos);
+    uint32_t qty  = calcQty(bid_depth + ask_depth);
+
+    // Build raw bid/ask around adjusted mid
+    Price raw_bid = Price(adj_mid.raw() > edge ? adj_mid.raw() - edge : 1);
+    Price raw_ask = Price(adj_mid.raw() + edge);
+
+    // Apply position skew
+    auto [skewed_bid, skewed_ask] = applySkew(raw_bid, raw_ask, pos);
+
+    // Check if existing quotes are stale — if not, leave them
+    auto it = quotes_.find(symbol);
+    if (it != quotes_.end()) {
+        bool bid_stale = isStale(it->second.bid_price, skewed_bid);
+        bool ask_stale = isStale(it->second.ask_price, skewed_ask);
+        if (!bid_stale && !ask_stale) {
+            return;  // quotes still good, no action needed
+        }
+    }
+
+    // Post new two-sided quote
+    postQuote(symbol, skewed_bid, skewed_ask, qty);
+}
+
+// ── Depth sampling ────────────────────────────────────────────────────────────
+
+std::pair<uint32_t, uint32_t> Strategy::sampleDepth(const OrderBook& book) const {
+    uint32_t bid_depth = 0;
+    uint32_t ask_depth = 0;
+    uint32_t levels    = 0;
+
+    for (const auto& [price, level] : book.getBids()) {
+        if (levels++ >= params_.depth_levels) break;
+        bid_depth += level.total_quantity.raw();
+    }
+
+    levels = 0;
+    for (const auto& [price, level] : book.getAsks()) {
+        if (levels++ >= params_.depth_levels) break;
+        ask_depth += level.total_quantity.raw();
+    }
+
+    return {bid_depth, ask_depth};
+}
+
+// ── Slope signal ──────────────────────────────────────────────────────────────
+
+double Strategy::calcSlope(uint32_t bid_depth, uint32_t ask_depth) const {
+    uint32_t total = bid_depth + ask_depth;
+    if (total == 0) return 0.0;
+    return static_cast<double>(bid_depth - ask_depth) / static_cast<double>(total);
+}
+
+// ── Mid adjustment ────────────────────────────────────────────────────────────
+
+Price Strategy::adjustMid(Price raw_mid, double slope) const {
+    if (std::abs(slope) < params_.slope_threshold) return raw_mid;
+
+    int32_t shift = static_cast<int32_t>(slope * params_.slope_factor * raw_mid.raw());
+    int32_t adjusted = static_cast<int32_t>(raw_mid.raw()) + shift;
+    return Price(adjusted > 0 ? static_cast<uint32_t>(adjusted) : 1);
+}
+
+// ── Qty sizing ────────────────────────────────────────────────────────────────
+
+uint32_t Strategy::calcQty(uint32_t total_depth) const {
+    // Scale qty linearly with depth, clamped between base and max
+    uint32_t scaled = params_.base_qty + (total_depth / params_.min_book_qty);
+    return std::clamp(scaled, params_.base_qty, params_.max_qty);
+}
+
+// ── Edge sizing ───────────────────────────────────────────────────────────────
+
+uint32_t Strategy::calcEdge(int32_t pos) const {
+    // Widen edge as position grows beyond skew threshold
+    int32_t excess = std::abs(pos) - params_.skew_threshold;
+    if (excess <= 0) return params_.min_edge;
+
+    uint32_t widened = params_.min_edge
+                     + static_cast<uint32_t>(excess * params_.skew_factor);
+    return std::clamp(widened, params_.min_edge, params_.max_edge);
+}
+
+// ── Position skew ─────────────────────────────────────────────────────────────
+
+std::pair<Price, Price> Strategy::applySkew(Price bid, Price ask, int32_t pos) const {
+    if (std::abs(pos) < params_.skew_threshold) return {bid, ask};
+
+    int32_t excess = std::abs(pos) - params_.skew_threshold;
+    int32_t shift  = static_cast<int32_t>(excess * params_.skew_factor);
+
+    if (pos > 0) {
+        // Long — lower both sides to encourage sells, discourage buys
+        uint32_t new_bid = bid.raw() > static_cast<uint32_t>(shift) ? bid.raw() - shift : 1;
+        uint32_t new_ask = ask.raw() > static_cast<uint32_t>(shift) ? ask.raw() - shift : 1;
+        return {Price(new_bid), Price(new_ask)};
+    } else {
+        // Short — raise both sides to encourage buys, discourage sells
+        return {Price(bid.raw() + shift), Price(ask.raw() + shift)};
+    }
+}
+
+// ── Quote posting ─────────────────────────────────────────────────────────────
+
+void Strategy::postQuote(uint32_t symbol, Price bid, Price ask, uint32_t qty) {
+    // Cancel existing resting quotes first
+    cancelQuotes(symbol);
+
+    uint64_t bid_id = oe_.sendNewOrder(symbol, SIDE::BUY,  qty, bid.raw());
+    uint64_t ask_id = oe_.sendNewOrder(symbol, SIDE::SELL, qty, ask.raw());
+
+    quotes_[symbol] = Quotes{bid_id, ask_id, bid, ask};
+
+    std::cout << "[STRATEGY] Posted quote symbol=" << symbol
+              << " bid=" << bid.raw() << " ask=" << ask.raw()
+              << " qty=" << qty << "\n";
+}
+
+// ── Staleness check ───────────────────────────────────────────────────────────
+
+bool Strategy::isStale(Price our_price, Price market_price) const {
+    int32_t diff = static_cast<int32_t>(our_price.raw())
+                 - static_cast<int32_t>(market_price.raw());
+    return static_cast<uint32_t>(std::abs(diff)) > params_.stale_ticks;
+}
+
+// ── Quote cancellation ────────────────────────────────────────────────────────
+
+void Strategy::cancelQuotes(uint32_t symbol) {
+    auto it = quotes_.find(symbol);
+    if (it == quotes_.end()) return;
+
+    if (it->second.bid_id != 0) oe_.sendDeleteOrder(it->second.bid_id);
+    if (it->second.ask_id != 0) oe_.sendDeleteOrder(it->second.ask_id);
+
+    quotes_.erase(it);
+}
+
+// ── Lifecycle ─────────────────────────────────────────────────────────────────
+
 void Strategy::cancel_all_orders() {
     oe_.cancel_all_orders();
+    quotes_.clear();
 }
 
 void Strategy::shutdown() {
