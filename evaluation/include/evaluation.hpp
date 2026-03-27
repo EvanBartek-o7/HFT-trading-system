@@ -8,7 +8,7 @@
 #include "types.hpp"
 #include "orderBook.hpp"
 #include "update_position.hpp"
-#include "../../orderEntry/oe_client.hpp"
+#include "../../orderEntry/include/oe_client.hpp"
 
 class Evaluation {
 public:

@@ -90,6 +90,9 @@ int main(int argc, char* argv[]) {
         // Create network manager
         NetworkManager netManager;
 
+        // Order Entry
+        OrderEntryClient orderSender;
+
         // Document trades and orders
         const std::string snapshots_path = "../data/snapshots.csv";
         const std::string trades_path = "../data/trades.csv";
@@ -121,11 +124,13 @@ int main(int argc, char* argv[]) {
         // After draining live_packets_buffer, record the last seq num replayed
         uint32_t last_replayed_seq = 0;
         
-<<<<<<< HEAD
         // For checking gaps in sequence numbers, different from last_replayed_seq
-=======
->>>>>>> 951d52b (main changes for hw1)
         uint32_t last_live_seq = 0;
+
+        // Connect to the exchange through TCP to send orders
+        if (!orderSender.connect()) {
+            throw std::runtime_error("Failed to connect order sender to exchange."); 
+        }
         
         while (running) {
             int fd = -1;

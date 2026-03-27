@@ -95,7 +95,6 @@ void MarketDataHandler::processLive(const char* buffer, std::size_t length) {
     while (offset < length) {
         const md_header* hdr = reinterpret_cast<const md_header*>(buffer + offset);
 
-        std::cout << "got seq" << hdr->seq_num.raw() << std::endl; 
         switch (hdr->msg_type) {
             case MSG_TYPE::HEARTBEAT:
                 // Nothing to do
@@ -196,22 +195,17 @@ void MarketDataHandler::processLive(const char* buffer, std::size_t length) {
 
             case MSG_TYPE::TRADE_SUMMARY: {
                 const trade_summary* data = reinterpret_cast<const trade_summary*>(buffer + offset);
-                
-                trades_file_ << hdr->seq_num << "," << data->symbol << ","
-                            << static_cast<int>(data->aggressor_side) << ","
-                            << data->total_quantity << "," << data->last_price << ","
-                            << hdr->timestamp << "\n";
 
                 std::cout << "Trade Summary" << std::endl;
                 offset += hdr->length;
                 num_packets++;
 
                 trades_file_ << hdr->seq_num << ","
-                 << data->symbol << ","
-                 << static_cast<int>(data->aggressor_side) << ","
-                 << data->total_quantity << ","
-                 << data->last_price << ","
-                 << hdr->timestamp << "\n";
+                            << data->symbol << ","
+                            << static_cast<int>(data->aggressor_side) << ","
+                            << data->total_quantity << ","
+                            << data->last_price << ","
+                            << hdr->timestamp << "\n";
                 trades_file_.flush();
                 break;
             }

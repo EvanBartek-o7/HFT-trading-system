@@ -8,7 +8,7 @@
 #include "update_position.hpp"
 #include "track_exposure.hpp"
 #include "track_PNL.hpp"
-#include "../../orderEntry/oe_client.hpp"
+#include "oe_client.hpp"
 
 // Forward declare to avoid circular include
 class Strategy;

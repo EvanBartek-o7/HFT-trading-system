@@ -8,7 +8,7 @@
 #include "types.hpp"
 #include "orderBook.hpp"
 #include "update_position.hpp"
-#include "../../orderEntry/oe_client.hpp"
+#include "oe_client.hpp"
 
 class Strategy {
 public:
@@ -25,6 +25,7 @@ public:
 private:
     PositionTracker&  position_;
     OrderEntryClient& oe_;
+    
 };
 
 #endif // STRATEGY_HPP

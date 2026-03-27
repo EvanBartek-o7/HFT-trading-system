@@ -17,10 +17,10 @@
 #include "fileWriter.hpp"
 #include "types.hpp"
 
-// #include "oe_client.hpp"
-// #include "risk_system.hpp"
-// #include "evaluation.hpp"
-// #include "strategy.hpp"
+#include "oe_client.hpp"
+#include "risk_system.hpp"
+#include "evaluation.hpp"
+#include "strategy.hpp"
 
 void signalHandler(int);
 void displayOrderBook(const OrderBook& book, Symbol symbol);

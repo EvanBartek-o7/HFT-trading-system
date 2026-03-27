@@ -1,3 +1,5 @@
+#ifndef OE_CLIENT_HPP
+#define OE_CLIENT_HPP
 #pragma once
 
 #include "oe_protocol.H"
@@ -148,3 +150,5 @@ private:
     void handleClosed (const oe_response_header& hdr);
     void handleError  (const oe_response_header& hdr);
 };
+
+#endif // OE_CLIENT_HPP
