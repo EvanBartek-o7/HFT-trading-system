@@ -179,6 +179,9 @@ int main(int argc, char* argv[]) {
         }
         
         while (running) {
+            // Begin polling responses from exchange
+            orderSender.poll();
+
             int fd = -1;
             char temp_buffer[BUFFER_SIZE];
             memset(temp_buffer, 0, sizeof(temp_buffer));

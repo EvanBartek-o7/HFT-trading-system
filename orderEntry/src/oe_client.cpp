@@ -374,6 +374,10 @@ bool OrderEntryClient::pollResponse() {
     return true;
 }
 
+void OrderEntryClient::poll() {
+    while (pollResponse()) {}
+}
+
 void OrderEntryClient::drainResponses(int timeout_ms) {
     auto deadline = std::chrono::steady_clock::now()
                   + std::chrono::milliseconds(timeout_ms);

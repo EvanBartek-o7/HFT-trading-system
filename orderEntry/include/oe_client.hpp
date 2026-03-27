@@ -111,6 +111,9 @@ public:
     // Returns true if a message was processed.
     bool pollResponse();
 
+    // Continuous polling
+    void poll();
+
     // Blocking version — drains responses for up to timeout_ms milliseconds.
     void drainResponses(int timeout_ms = 100);
 
