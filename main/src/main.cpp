@@ -39,7 +39,7 @@ RiskLimits riskLimits {
 volatile sig_atomic_t running = 1;
 
 // Debug flag - set to false to disable debug prints
-const bool debug_enable = true;
+const bool debug_enable = false;
 
 void signalHandler(int) {
     running = 0;
@@ -273,6 +273,8 @@ int main(int argc, char* argv[]) {
                                 const md_header* q_hdr = reinterpret_cast<const md_header*>(
                                     live_packets_buffer + read_pos);
                                 last_replayed_seq = std::max(last_replayed_seq, static_cast<uint32_t>(q_hdr->seq_num));
+                                last_live_seq = last_replayed_seq;
+
 
                                 handler.processLive(live_packets_buffer + read_pos, q_len);
                                 read_pos += q_len;
@@ -285,9 +287,13 @@ int main(int argc, char* argv[]) {
                     }
                 }
 
+                uint32_t cur_seq = static_cast<uint32_t>(hdr->seq_num);
+
+                if (debug_enable) std::cout << "Current sequence number: " << cur_seq << std::endl;
+
                 // Check if previous sequence number was skipped
                 if (hdr->magic_number == MAGIC_NUMBER && handler.isCaughtUp()) {
-                    uint32_t cur_seq = static_cast<uint32_t>(hdr->seq_num);
+                    cur_seq = static_cast<uint32_t>(hdr->seq_num);
 
                     if (last_live_seq != 0 && cur_seq != last_live_seq + 1) {
                         std::cerr << "[WARN] Sequence gap detected: expected seq="
@@ -301,7 +307,6 @@ int main(int argc, char* argv[]) {
                 }
 
                 // EVALUATION
-
                 // STRATEGY
 
                 // RISK
@@ -315,6 +320,7 @@ int main(int argc, char* argv[]) {
                 }
 
                 auto [bid_qty, bid_price, ask_qty, ask_price] = bookBlue->getBestBidAsk();
+                //std::cout << "Best Bid: qty=" << bid_qty << " price=" << bid_price << " | Best Ask: qty=" << ask_qty << " price=" << ask_price << "\n";
 
                 // Guard against empty book before passing to risk system
                 if (bid_price.raw() == 0 || ask_price.raw() == 0) {

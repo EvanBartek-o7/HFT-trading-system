@@ -18,6 +18,11 @@ public:
     Evaluation();
     ~Evaluation();
 
+
+    // Read trade date
+    // Check order books to see if price changes BBO
+    // Send output to strat saying buy at X price/Cancel at X price
+    
 private:
 
 };
