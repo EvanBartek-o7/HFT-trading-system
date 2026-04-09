@@ -51,6 +51,31 @@ void signalHandler(int) {
     running = 0;
 }
 
+// ── Tee buffer — writes every byte to both a stream and a file ────────────────
+class TeeBuf : public std::streambuf {
+public:
+    TeeBuf(std::streambuf* primary, std::streambuf* secondary)
+        : primary_(primary), secondary_(secondary) {}
+
+protected:
+    int overflow(int c) override {
+        if (c == EOF) return !EOF;
+        if (primary_->sputc(c) == EOF)   return EOF;
+        if (secondary_->sputc(c) == EOF) return EOF;
+        return c;
+    }
+
+    std::streamsize xsputn(const char* s, std::streamsize n) override {
+        std::streamsize w1 = primary_->sputn(s, n);
+        std::streamsize w2 = secondary_->sputn(s, n);
+        return std::min(w1, w2);
+    }
+
+private:
+    std::streambuf* primary_;
+    std::streambuf* secondary_;
+};
+
 const OrderBook* getBook(const MarketDataHandler& handler, Symbol symbol_id) {
     const auto& books = handler.getBooks();
     auto it = books.find(symbol_id);
@@ -66,7 +91,6 @@ void displayOrderBook(const OrderBook& book, Symbol symbol) {
     std::cout << "  Price    | Qty    | Orders\n";
     std::cout << "  ---------+--------+-------\n";
     
-    // Display asks (ascending order - top 10)
     const auto& asks = book.getAsks();
     int ask_count = 0;
     for (auto it = asks.rbegin(); it != asks.rend() && ask_count < 10; ++it, ++ask_count) {
@@ -78,7 +102,6 @@ void displayOrderBook(const OrderBook& book, Symbol symbol) {
     
     std::cout << "  ========= SPREAD =========\n";
     
-    // Display bids (descending order - top 20)
     const auto& bids = book.getBids();
     int bid_count = 0;
     for (const auto& [price, level] : bids) {
@@ -103,20 +126,42 @@ int main(int argc, char* argv[]) {
                   << " 239.0.0.1 12345 239.0.0.2 12345 192.168.13.13\n";
         return 1;
     }
-    
+
     // Set up signal handlers
     signal(SIGINT, signalHandler);
     signal(SIGTERM, signalHandler);
-    
-    // Create output directory
+
+    // ── Log file setup ────────────────────────────────────────────────────────
     if (mkdir("../data", 0755) != 0 && errno != EEXIST) {
         std::cerr << "Failed to create data directory: " << strerror(errno) << std::endl;
         return 1;
     }
-    
+
+    // Build a timestamped log filename so runs don't overwrite each other
+    {
+        std::time_t now = std::time(nullptr);
+        char ts[32];
+        std::strftime(ts, sizeof(ts), "%Y%m%d_%H%M%S", std::localtime(&now));
+        // store in a static so the ofstream lifetime covers main()
+        static std::string log_path = std::string("../data/run_") + ts + ".txt";
+        static std::ofstream log_file(log_path, std::ios::out | std::ios::trunc);
+        if (!log_file.is_open()) {
+            std::cerr << "Failed to open log file: " << log_path << "\n";
+            return 1;
+        }
+        std::cout << "Logging output to " << log_path << "\n";
+
+        // Tee both cout and cerr into the log file
+        static TeeBuf cout_tee(std::cout.rdbuf(), log_file.rdbuf());
+        static TeeBuf cerr_tee(std::cerr.rdbuf(), log_file.rdbuf());
+        std::cout.rdbuf(&cout_tee);
+        std::cerr.rdbuf(&cerr_tee);
+    }
+    // ─────────────────────────────────────────────────────────────────────────
+
     // Clear existing CSV files
     const std::string snapshots_path = "../data/snapshots.csv";
-    const std::string trades_path = "../data/trades.csv";
+    const std::string trades_path    = "../data/trades.csv";
     
     if (access(snapshots_path.c_str(), F_OK) == 0) {
         if (unlink(snapshots_path.c_str()) != 0) {
@@ -137,14 +182,8 @@ int main(int argc, char* argv[]) {
     try {
         /* NETWORK AND PACKET PROCESSING */
 
-        // Create network manager
         NetworkManager netManager;
-
-        // Document trades and orders
-        const std::string snapshots_path = "../data/snapshots.csv";
-        const std::string trades_path = "../data/trades.csv";
         
-        // Add multicast subscriptions
         if (!netManager.addMulticast(argv[1], argv[2], argv[5])) {  // live
             return 1;
         }
@@ -152,7 +191,6 @@ int main(int argc, char* argv[]) {
             return 1;
         }
         
-        // Setup epoll
         if (!netManager.setupEpoll()) {
             return 1;
         }
@@ -162,23 +200,15 @@ int main(int argc, char* argv[]) {
         
         const std::size_t BUFFER_SIZE = 65536;
 
-        // Store lives that were recorded before first snapshot packet and offset of each
         char live_packets_buffer[BUFFER_SIZE];
-
-        // Track how many bytes and how many packets are queued in live_packets_buffer
         std::size_t live_buffer_offset = 0;
-        // After draining live_packets_buffer, record the last seq num replayed
         uint32_t last_replayed_seq = 0;
-        
-        // For checking gaps in sequence numbers, different from last_replayed_seq
-        uint32_t last_live_seq = 0;
+        uint32_t last_live_seq     = 0;
 
-        // Data Handler
         MarketDataHandler handler(snapshots_path, trades_path);
 
         /* RISK CHECK (CHANGE TO HAVE ONE PER SYMBOL) */
 
-        // Position Tracking Objects
         OrderEntryClient orderSender;
 
         PositionTracker positionGold;
@@ -189,25 +219,21 @@ int main(int argc, char* argv[]) {
         PNLTracker pnlBlue(positionBlue);
         ExposureTracker exposureBlue(orderSender, positionBlue, 2);
 
-        // Strategy 
         Strategy marketMakerGold(positionGold, orderSender, params, exposureGold);
         Strategy marketMakerBlue(positionBlue, orderSender, params, exposureBlue);
 
-        // Risk System
         RiskSystem riskCheckerGold(marketMakerGold, orderSender, positionGold, exposureGold, riskLimits);
         RiskSystem riskCheckerBlue(marketMakerBlue, orderSender, positionBlue, exposureBlue, riskLimits);
 
         riskCheckerGold.wire_callbacks(1);
         riskCheckerBlue.wire_callbacks(2);   
 
-        // Connect to the exchange through TCP to send orders
         int orderTester = 0;
         if (!orderSender.connect()) {
             throw std::runtime_error("Failed to connect order sender to exchange."); 
         }
         
         while (running) {
-            // Begin polling responses from exchange
             orderSender.poll();
 
             int fd = -1;
@@ -217,18 +243,10 @@ int main(int argc, char* argv[]) {
             ssize_t bytes = netManager.poll(temp_buffer, BUFFER_SIZE, fd);
 
             if (bytes > 0) {
-                // PRINT PACKET 
-                // std::cout << "[RAW] fd=" << fd << " bytes=" << bytes << " | ";
-                // for (ssize_t b = 0; b < bytes; ++b) {
-                //     printf("%02hhx:", temp_buffer[b]);
-                // }
-                // std::cout << "\n";
-
                 const md_header* hdr = reinterpret_cast<const md_header*>(temp_buffer);
 
                 if (hdr->magic_number == MAGIC_NUMBER) {
                     if (!handler.isCaughtUp()) {
-                        // Store live packet to live_packets_buffer with it's length if orderBook not caught up
                         const uint32_t pkt_len = static_cast<uint32_t>(bytes);
 
                         if (live_buffer_offset + sizeof(pkt_len) + pkt_len <= sizeof(live_packets_buffer)) {
@@ -246,7 +264,6 @@ int main(int argc, char* argv[]) {
                         }
                     }
                     else {
-                        // Caught up, just process live packets in place
                         if (hdr->seq_num.raw() <= last_replayed_seq) {
                             if (debug_enable)
                                 std::cout << "[DEBUG] Skipping duplicate live seq=" 
@@ -262,7 +279,6 @@ int main(int argc, char* argv[]) {
                         std::cout << "Snapshot Packet" << std::endl;
                         handler.processSnapshot(temp_buffer, bytes);
 
-                        // Process any stored live packets from the buffer
                         if (handler.isCaughtUp() && live_buffer_offset > 0) {
                             std::size_t read_pos = 0;
                             while (read_pos + sizeof(uint32_t) <= live_buffer_offset) {
@@ -275,12 +291,10 @@ int main(int argc, char* argv[]) {
                                     break;
                                 }
 
-                                // Track seq num of each replayed packet
                                 const md_header* q_hdr = reinterpret_cast<const md_header*>(
                                     live_packets_buffer + read_pos);
                                 last_replayed_seq = std::max(last_replayed_seq, static_cast<uint32_t>(q_hdr->seq_num));
                                 last_live_seq = last_replayed_seq;
-
 
                                 handler.processLive(live_packets_buffer + read_pos, q_len);
                                 read_pos += q_len;
@@ -288,16 +302,12 @@ int main(int argc, char* argv[]) {
                             live_buffer_offset = 0;
                         }
                     } 
-                    else {
-                        // std::cout << "Snapshot already processed" << std::endl;
-                    }
                 }
 
                 uint32_t cur_seq = static_cast<uint32_t>(hdr->seq_num);
 
                 if (debug_enable) std::cout << "Current sequence number: " << cur_seq << std::endl;
 
-                // Check if previous sequence number was skipped
                 if (hdr->magic_number == MAGIC_NUMBER && handler.isCaughtUp()) {
                     cur_seq = static_cast<uint32_t>(hdr->seq_num);
 
@@ -306,43 +316,15 @@ int main(int argc, char* argv[]) {
                                 << (last_live_seq + 1)
                                 << " but got seq=" << cur_seq
                                 << " (missed " << (cur_seq - last_live_seq - 1) << " packets)\n";
-                        // Could trigger re-subscription to snapshot here to re-sync
                     }
 
                     last_live_seq = cur_seq;
                 }
 
-                // ----------------------------------------------------------------
-                // EVALUATION / STRATEGY / RISK  — runs every loop, not just on rx
-                // ----------------------------------------------------------------
                 if (!handler.isCaughtUp()) continue;
 
                 // --- BLUE ---
                 riskCheckerBlue.on_seq_update();
-
-                // const OrderBook* bookBlue = getBook(handler, Symbol(2));
-                // if (bookBlue) {
-                //     auto [bid_qty, bid_price, ask_qty, ask_price] = bookBlue->getBestBidAsk();
-                //     std::cout << "[BLUE] best_bid:" << bid_qty.raw() << " @ " << bid_price.raw() << " best_ask: " << ask_qty.raw() << " @ " << ask_price.raw() << "\n";
-
-                //     if (bid_price.raw() != 0 && ask_price.raw() != 0) {
-                //         riskCheckerBlue.update_market(bid_price.raw(), ask_price.raw());
-
-                //         if (orderTester == 20) {
-                //             Price new_order_prc = Price(1000);
-                //             Quantity new_order_qty = Quantity(20);
-                //             bool valid_send = riskCheckerBlue.check_order(SIDE::SELL, new_order_qty.raw(), new_order_prc.raw());
-
-                //             if (valid_send) {
-                //                 uint64_t our_new_order = orderSender.sendNewOrder(2, SIDE::SELL, new_order_qty.raw(), new_order_prc.raw());
-                //             }
-
-                //             orderTester = 0;
-                //         } else {
-                //             orderTester++;
-                //         }
-                //     }
-                // }
 
                 // --- GOLD ---
                 riskCheckerGold.on_seq_update();
@@ -354,7 +336,6 @@ int main(int argc, char* argv[]) {
                     if (bid_price.raw() != 0 && ask_price.raw() != 0) {
                         riskCheckerGold.update_market(bid_price.raw(), ask_price.raw());
 
-                        // Sample depth, compute slope and qty externally, then drive strategy
                         auto [bid_depth, ask_depth] = marketMakerGold.sampleDepth(*bookGold);
                         double   slope = marketMakerGold.calcSlope(bid_depth, ask_depth);
                         uint32_t qty   = marketMakerGold.calcQty(bid_depth + ask_depth);
@@ -385,7 +366,6 @@ int main(int argc, char* argv[]) {
             } 
         }
 
-        // Disconnect order sender
         std::cout << std::endl << "Disconnecting sender from exchange..." << std::endl;
         orderSender.disconnect();
         
