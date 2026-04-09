@@ -21,6 +21,13 @@ std::pair<uint32_t, uint32_t> ExposureTracker::sum_outstanding() const {
     return {buy_qty, sell_qty};
 }
 
+int64_t ExposureTracker::get_net_exposure() const {
+    auto [buy_qty, sell_qty] = sum_outstanding();
+    // Cast through int32_t to recover signed position (position_ is uint32_t but wraps for net-short)
+    int64_t pos = static_cast<int64_t>(static_cast<int32_t>(pos_.getPosition().raw()));
+    return pos + static_cast<int64_t>(buy_qty) - static_cast<int64_t>(sell_qty);
+}
+
 int64_t ExposureTracker::get_buy_exposure() const {
     auto [buy_qty, sell_qty] = sum_outstanding();
     // Cast through int32_t to recover signed position (position_ is uint32_t but wraps for net-short)
@@ -31,7 +38,7 @@ int64_t ExposureTracker::get_buy_exposure() const {
 int64_t ExposureTracker::get_sell_exposure() const {
     auto [buy_qty, sell_qty] = sum_outstanding();
     int64_t pos = static_cast<int64_t>(static_cast<int32_t>(pos_.getPosition().raw()));
-    return -pos + static_cast<int64_t>(sell_qty);
+    return pos - static_cast<int64_t>(sell_qty);
 }
 
 uint32_t ExposureTracker::get_outstanding_buy_qty() const {

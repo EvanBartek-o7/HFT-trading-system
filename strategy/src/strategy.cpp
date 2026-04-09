@@ -10,16 +10,16 @@ Strategy::Strategy(PositionTracker& pos, OrderEntryClient& oe, MMParams params, 
     , oe_(oe)
     , params_(params)
     , exposure_(exposure)
+    , rng_(std::random_device{}())
 {}
 
 Strategy::~Strategy() {}
 
 // ── Main entry point ──────────────────────────────────────────────────────────
 
-void Strategy::on_market_update(uint32_t symbol, const OrderBook& book) {
-    // Sample depth on both sides
-    auto [bid_depth, ask_depth] = sampleDepth(book);
-
+void Strategy::on_market_update(uint32_t symbol, const OrderBook& book,
+                                double slope, uint32_t bid_depth, uint32_t ask_depth,
+                                uint32_t qty) {
     // Not enough liquidity — pull quotes and wait
     if (bid_depth + ask_depth < params_.min_book_qty) {
         cancelQuotes(symbol);
@@ -38,14 +38,12 @@ void Strategy::on_market_update(uint32_t symbol, const OrderBook& book) {
     Price best_ask = asks.begin()->first;
     Price raw_mid  = Price((best_bid.raw() + best_ask.raw()) / 2);
 
-    // Compute slope and adjust mid
-    double slope      = calcSlope(bid_depth, ask_depth);
-    Price  adj_mid    = adjustMid(raw_mid, slope);
+    // Adjust mid using the caller-supplied slope
+    Price adj_mid = adjustMid(raw_mid, slope);
 
-    // Compute edge and qty
+    // Compute edge from current position
     int32_t  pos  = static_cast<int32_t>(position_.getPosition().raw());
     uint32_t edge = calcEdge(pos);
-    uint32_t qty  = calcQty(bid_depth + ask_depth);
 
     // Build raw bid/ask around adjusted mid
     Price raw_bid = Price(adj_mid.raw() > edge ? adj_mid.raw() - edge : 1);
@@ -64,7 +62,7 @@ void Strategy::on_market_update(uint32_t symbol, const OrderBook& book) {
         }
     }
 
-    // Post new two-sided quote
+    // Post new two-sided quote (postQuote also fires slop if enabled)
     postQuote(symbol, skewed_bid, skewed_ask, qty);
 }
 
@@ -102,7 +100,7 @@ double Strategy::calcSlope(uint32_t bid_depth, uint32_t ask_depth) const {
 Price Strategy::adjustMid(Price raw_mid, double slope) const {
     if (std::abs(slope) < params_.slope_threshold) return raw_mid;
 
-    int32_t shift = static_cast<int32_t>(slope * params_.slope_factor * raw_mid.raw());
+    int32_t shift    = static_cast<int32_t>(slope * params_.slope_factor * raw_mid.raw());
     int32_t adjusted = static_cast<int32_t>(raw_mid.raw()) + shift;
     return Price(adjusted > 0 ? static_cast<uint32_t>(adjusted) : 1);
 }
@@ -110,7 +108,6 @@ Price Strategy::adjustMid(Price raw_mid, double slope) const {
 // ── Qty sizing ────────────────────────────────────────────────────────────────
 
 uint32_t Strategy::calcQty(uint32_t total_depth) const {
-    // Scale qty linearly with depth, clamped between base and max
     uint32_t scaled = params_.base_qty + (total_depth / params_.min_book_qty);
     return std::clamp(scaled, params_.base_qty, params_.max_qty);
 }
@@ -118,7 +115,6 @@ uint32_t Strategy::calcQty(uint32_t total_depth) const {
 // ── Edge sizing ───────────────────────────────────────────────────────────────
 
 uint32_t Strategy::calcEdge(int32_t pos) const {
-    // Widen edge as position grows beyond skew threshold
     int32_t excess = std::abs(pos) - params_.skew_threshold;
     if (excess <= 0) return params_.min_edge;
 
@@ -136,12 +132,10 @@ std::pair<Price, Price> Strategy::applySkew(Price bid, Price ask, int32_t pos) c
     int32_t shift  = static_cast<int32_t>(excess * params_.skew_factor);
 
     if (pos > 0) {
-        // Long — lower both sides to encourage sells, discourage buys
         uint32_t new_bid = bid.raw() > static_cast<uint32_t>(shift) ? bid.raw() - shift : 1;
         uint32_t new_ask = ask.raw() > static_cast<uint32_t>(shift) ? ask.raw() - shift : 1;
         return {Price(new_bid), Price(new_ask)};
     } else {
-        // Short — raise both sides to encourage buys, discourage sells
         return {Price(bid.raw() + shift), Price(ask.raw() + shift)};
     }
 }
@@ -149,7 +143,6 @@ std::pair<Price, Price> Strategy::applySkew(Price bid, Price ask, int32_t pos) c
 // ── Quote posting ─────────────────────────────────────────────────────────────
 
 void Strategy::postQuote(uint32_t symbol, Price bid, Price ask, uint32_t qty) {
-    // Cancel existing resting quotes first
     cancelQuotes(symbol);
 
     uint64_t bid_id = oe_.sendNewOrder(symbol, SIDE::BUY,  qty, bid.raw());
@@ -160,6 +153,38 @@ void Strategy::postQuote(uint32_t symbol, Price bid, Price ask, uint32_t qty) {
     std::cout << "[STRATEGY] Posted quote symbol=" << symbol
               << " bid=" << bid.raw() << " ask=" << ask.raw()
               << " qty=" << qty << "\n";
+
+    // Fire noise orders alongside every real quote
+    if (params_.slop_enabled) {
+        postSlop(symbol, bid, ask);
+    }
+}
+
+// ── Slop ──────────────────────────────────────────────────────────────────────
+
+void Strategy::postSlop(uint32_t symbol, Price real_bid, Price real_ask) {
+    // Each side gets an independent random offset and qty so the two orders
+    // look unrelated to an observer reconstructing the book.
+    uint32_t bid_ticks = randRange(params_.slop_min_ticks, params_.slop_max_ticks);
+    uint32_t ask_ticks = randRange(params_.slop_min_ticks, params_.slop_max_ticks);
+    uint32_t bid_qty   = randRange(params_.slop_min_qty,   params_.slop_max_qty);
+    uint32_t ask_qty   = randRange(params_.slop_min_qty,   params_.slop_max_qty);
+
+    // Slop bid sits below the real bid; slop ask sits above the real ask
+    uint32_t slop_bid_price = real_bid.raw() > bid_ticks ? real_bid.raw() - bid_ticks : 1;
+    uint32_t slop_ask_price = real_ask.raw() + ask_ticks;
+
+    oe_.sendNewOrder(symbol, SIDE::BUY,  bid_qty, slop_bid_price);
+    oe_.sendNewOrder(symbol, SIDE::SELL, ask_qty, slop_ask_price);
+
+    std::cout << "[SLOP] symbol=" << symbol
+              << " bid=" << slop_bid_price << " (qty=" << bid_qty << ")"
+              << " ask=" << slop_ask_price << " (qty=" << ask_qty << ")\n";
+}
+
+uint32_t Strategy::randRange(uint32_t lo, uint32_t hi) const {
+    std::uniform_int_distribution<uint32_t> dist(lo, hi);
+    return dist(rng_);
 }
 
 // ── Staleness check ───────────────────────────────────────────────────────────

@@ -7,7 +7,7 @@ MMParams params {
     .depth_levels    = 5,
     .min_book_qty    = 20,
 
-    .max_position    = 100,
+    .max_position    = 1000,
     .skew_threshold  = 20,
     .skew_factor     = 0.1,
 
@@ -17,22 +17,28 @@ MMParams params {
     .min_edge        = 1,
     .max_edge        = 5,
     .stale_ticks     = 2,
+
+    .slop_enabled    = true,
+    .slop_min_ticks  = 1,
+    .slop_max_ticks  = 3,
+    .slop_min_qty    = 1,
+    .slop_max_qty    = 5,
 };
 
 // Risk System
 RiskLimits riskLimits {
     .max_order_qty        = 1000,
-    .max_qty_per_side     = 5000,
-    .max_exposure         = 100000,
-    .min_price            = 1,
-    .max_price            = 999999,
+    .max_qty_per_side     = 100,
+    .max_exposure         = 2000,
+    .min_price            = 300,
+    .max_price            = 1000,
     .max_price_bands      = 0.05,
-    .max_position         = 10000,
+    .max_position         = 1000,
     .max_orders_per_second = 50,
     .max_orders_per_seq   = 5,
     .max_unacked_orders   = 20,
-    .shutdown_min_pnl     = -50000,
-    .shutdown_max_position = 15000,
+    .shutdown_min_pnl     = -200,
+    .shutdown_max_position = 1500,
 };
 
 // Global flag for graceful shutdown
@@ -314,29 +320,29 @@ int main(int argc, char* argv[]) {
                 // --- BLUE ---
                 riskCheckerBlue.on_seq_update();
 
-                const OrderBook* bookBlue = getBook(handler, Symbol(2));
-                if (bookBlue) {
-                    auto [bid_qty, bid_price, ask_qty, ask_price] = bookBlue->getBestBidAsk();
-                    std::cout << "[BLUE] best_bid:" << bid_qty.raw() << " @ " << bid_price.raw() << " best_ask:" << ask_qty.raw() << " @ " << ask_price.raw() << "\n";
+                // const OrderBook* bookBlue = getBook(handler, Symbol(2));
+                // if (bookBlue) {
+                //     auto [bid_qty, bid_price, ask_qty, ask_price] = bookBlue->getBestBidAsk();
+                //     std::cout << "[BLUE] best_bid:" << bid_qty.raw() << " @ " << bid_price.raw() << " best_ask: " << ask_qty.raw() << " @ " << ask_price.raw() << "\n";
 
-                    if (bid_price.raw() != 0 && ask_price.raw() != 0) {
-                        riskCheckerBlue.update_market(bid_price.raw(), ask_price.raw());
+                //     if (bid_price.raw() != 0 && ask_price.raw() != 0) {
+                //         riskCheckerBlue.update_market(bid_price.raw(), ask_price.raw());
 
-                        if (orderTester == 20) {
-                            Price new_order_prc = Price(300);
-                            Quantity new_order_qty = Quantity(50);
-                            bool valid_send = riskCheckerBlue.check_order(SIDE::SELL, new_order_qty.raw(), new_order_prc.raw());
+                //         if (orderTester == 20) {
+                //             Price new_order_prc = Price(1000);
+                //             Quantity new_order_qty = Quantity(20);
+                //             bool valid_send = riskCheckerBlue.check_order(SIDE::SELL, new_order_qty.raw(), new_order_prc.raw());
 
-                            if (valid_send) {
-                                uint64_t our_new_order = orderSender.sendNewOrder(2, SIDE::SELL, new_order_qty.raw(), new_order_prc.raw());
-                            }
+                //             if (valid_send) {
+                //                 uint64_t our_new_order = orderSender.sendNewOrder(2, SIDE::SELL, new_order_qty.raw(), new_order_prc.raw());
+                //             }
 
-                            orderTester = 0;
-                        } else {
-                            orderTester++;
-                        }
-                    }
-                }
+                //             orderTester = 0;
+                //         } else {
+                //             orderTester++;
+                //         }
+                //     }
+                // }
 
                 // --- GOLD ---
                 riskCheckerGold.on_seq_update();
@@ -347,12 +353,19 @@ int main(int argc, char* argv[]) {
 
                     if (bid_price.raw() != 0 && ask_price.raw() != 0) {
                         riskCheckerGold.update_market(bid_price.raw(), ask_price.raw());
+
+                        // Sample depth, compute slope and qty externally, then drive strategy
+                        auto [bid_depth, ask_depth] = marketMakerGold.sampleDepth(*bookGold);
+                        double   slope = marketMakerGold.calcSlope(bid_depth, ask_depth);
+                        uint32_t qty   = marketMakerGold.calcQty(bid_depth + ask_depth);
+                        marketMakerGold.on_market_update(1, *bookGold, slope, bid_depth, ask_depth, qty);
                     }
                 }
 
                 // --- STATUS PRINT ---
                 std::cout << "[BLUE]"
-                        << " pos="      << positionBlue.getPosition().raw()
+                        << " pos=" << static_cast<int32_t>(positionBlue.getPosition().raw())
+                        << " net_exp="  << exposureBlue.get_net_exposure()
                         << " buy_exp="  << exposureBlue.get_buy_exposure()
                         << " sell_exp=" << exposureBlue.get_sell_exposure()
                         << " buy_qty="  << exposureBlue.get_outstanding_buy_qty()
@@ -361,7 +374,8 @@ int main(int argc, char* argv[]) {
                         << "\n";
 
                 std::cout << "[GOLD]"
-                        << " pos="      << positionGold.getPosition().raw()
+                        << " pos=" << static_cast<int32_t>(positionGold.getPosition().raw())
+                        << " net_exp="  << exposureGold.get_net_exposure()
                         << " buy_exp="  << exposureGold.get_buy_exposure()
                         << " sell_exp=" << exposureGold.get_sell_exposure()
                         << " buy_qty="  << exposureGold.get_outstanding_buy_qty()

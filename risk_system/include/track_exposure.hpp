@@ -13,6 +13,7 @@ public:
 
     // buy_exposure  = position + total outstanding buy qty
     // sell_exposure = -position + total outstanding sell qty
+    int64_t  get_net_exposure()        const;
     int64_t  get_buy_exposure()         const;
     int64_t  get_sell_exposure()        const;
 
