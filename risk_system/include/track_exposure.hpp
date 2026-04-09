@@ -9,7 +9,7 @@
 
 class ExposureTracker {
 public:
-    ExposureTracker(OrderEntryClient& oe, PositionTracker& pos);
+    ExposureTracker(OrderEntryClient& oe, PositionTracker& pos, uint32_t symbol_id);
 
     // buy_exposure  = position + total outstanding buy qty
     // sell_exposure = -position + total outstanding sell qty
@@ -22,6 +22,8 @@ public:
 private:
     OrderEntryClient& oe_;
     PositionTracker&  pos_;
+
+    uint32_t symbol_id_;
 
     // Returns {outstanding_buy_qty, outstanding_sell_qty} for PENDING/LIVE/PARTIALLY_FILLED orders
     std::pair<uint32_t, uint32_t> sum_outstanding() const;

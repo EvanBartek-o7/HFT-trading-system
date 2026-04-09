@@ -18,14 +18,21 @@ RiskSystem::~RiskSystem() {}
 
 // ── Callback wiring ───────────────────────────────────────────────────────────
 
-void RiskSystem::wire_callbacks() {
-    oe_.callbacks.on_fill = [this](const order_fill& f) {
+void RiskSystem::wire_callbacks(uint32_t symbol_id) {
+    symbol_id_ = symbol_id; // store it as a member
+
+    auto prev_fill = oe_.callbacks.on_fill; // capture existing callback
+
+    oe_.callbacks.on_fill = [this, prev_fill](const order_fill& f) {
+        // Chain: call previous callback first
+        if (prev_fill) prev_fill(f);
+
         const TrackedOrder* order = oe_.getOrder(f.order_id);
-        if (order) {
+        if (order && order->symbol == symbol_id_) { // only handle our symbol
             pos_.update_position(order->side, Quantity{f.quantity});
             pnl_.on_fill(order->side, f.quantity, f.price);
+            check_shutdown_conditions();
         }
-        check_shutdown_conditions();
     };
 }
 

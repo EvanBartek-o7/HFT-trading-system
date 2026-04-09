@@ -177,11 +177,11 @@ int main(int argc, char* argv[]) {
 
         PositionTracker positionGold;
         PNLTracker pnlGold(positionGold);
-        ExposureTracker exposureGold(orderSender, positionGold);
+        ExposureTracker exposureGold(orderSender, positionGold, 1);
 
         PositionTracker positionBlue;
         PNLTracker pnlBlue(positionBlue);
-        ExposureTracker exposureBlue(orderSender, positionBlue);
+        ExposureTracker exposureBlue(orderSender, positionBlue, 2);
 
         // Strategy 
         Strategy marketMakerGold(positionGold, orderSender, params, exposureGold);
@@ -191,8 +191,8 @@ int main(int argc, char* argv[]) {
         RiskSystem riskCheckerGold(marketMakerGold, orderSender, positionGold, exposureGold, riskLimits);
         RiskSystem riskCheckerBlue(marketMakerBlue, orderSender, positionBlue, exposureBlue, riskLimits);
 
-        riskCheckerGold.wire_callbacks();
-        riskCheckerBlue.wire_callbacks();   
+        riskCheckerGold.wire_callbacks(1);
+        riskCheckerBlue.wire_callbacks(2);   
 
         // Connect to the exchange through TCP to send orders
         int orderTester = 0;
@@ -306,45 +306,68 @@ int main(int argc, char* argv[]) {
                     last_live_seq = cur_seq;
                 }
 
-                // EVALUATION
-                // STRATEGY
+                // ----------------------------------------------------------------
+                // EVALUATION / STRATEGY / RISK  — runs every loop, not just on rx
+                // ----------------------------------------------------------------
+                if (!handler.isCaughtUp()) continue;
 
-                // RISK
-
-                const OrderBook* bookBlue = getBook(handler, Symbol(2));
+                // --- BLUE ---
                 riskCheckerBlue.on_seq_update();
 
-                if (!bookBlue) {
-                    std::cerr << "[WARN] Book for symbol 2 not found\n";
-                    continue;
-                }
+                const OrderBook* bookBlue = getBook(handler, Symbol(2));
+                if (bookBlue) {
+                    auto [bid_qty, bid_price, ask_qty, ask_price] = bookBlue->getBestBidAsk();
+                    std::cout << "[BLUE] best_bid:" << bid_qty.raw() << " @ " << bid_price.raw() << " best_ask:" << ask_qty.raw() << " @ " << ask_price.raw() << "\n";
 
-                auto [bid_qty, bid_price, ask_qty, ask_price] = bookBlue->getBestBidAsk();
-                //std::cout << "Best Bid: qty=" << bid_qty << " price=" << bid_price << " | Best Ask: qty=" << ask_qty << " price=" << ask_price << "\n";
+                    if (bid_price.raw() != 0 && ask_price.raw() != 0) {
+                        riskCheckerBlue.update_market(bid_price.raw(), ask_price.raw());
 
-                // Guard against empty book before passing to risk system
-                if (bid_price.raw() == 0 || ask_price.raw() == 0) {
-                    std::cerr << "[WARN] Book for symbol 2 has no bids or asks yet\n";
-                    continue;
-                }
-                riskCheckerBlue.update_market(bid_price.raw(), ask_price.raw());
-                
-                // SEND ORDER
-                if (handler.isCaughtUp()) {
-                    if (orderTester == 20) {
-                        Price new_order_prc = Price(1000);
-                        Quantity new_order_qty = Quantity(1000);
-                        bool valid_send = riskCheckerBlue.check_order(SIDE::SELL, new_order_qty.raw(), new_order_prc.raw());
+                        if (orderTester == 20) {
+                            Price new_order_prc = Price(300);
+                            Quantity new_order_qty = Quantity(50);
+                            bool valid_send = riskCheckerBlue.check_order(SIDE::SELL, new_order_qty.raw(), new_order_prc.raw());
 
-                        if (valid_send) {
-                            uint64_t our_new_order = orderSender.sendNewOrder(2, SIDE::SELL, new_order_qty.raw(), new_order_prc.raw());
+                            if (valid_send) {
+                                uint64_t our_new_order = orderSender.sendNewOrder(2, SIDE::SELL, new_order_qty.raw(), new_order_prc.raw());
+                            }
+
+                            orderTester = 0;
+                        } else {
+                            orderTester++;
                         }
-                        
-                        orderTester = 0;
                     }
-                    else 
-                        orderTester++;
                 }
+
+                // --- GOLD ---
+                riskCheckerGold.on_seq_update();
+
+                const OrderBook* bookGold = getBook(handler, Symbol(1));
+                if (bookGold) {
+                    auto [bid_qty, bid_price, ask_qty, ask_price] = bookGold->getBestBidAsk();
+
+                    if (bid_price.raw() != 0 && ask_price.raw() != 0) {
+                        riskCheckerGold.update_market(bid_price.raw(), ask_price.raw());
+                    }
+                }
+
+                // --- STATUS PRINT ---
+                std::cout << "[BLUE]"
+                        << " pos="      << positionBlue.getPosition().raw()
+                        << " buy_exp="  << exposureBlue.get_buy_exposure()
+                        << " sell_exp=" << exposureBlue.get_sell_exposure()
+                        << " buy_qty="  << exposureBlue.get_outstanding_buy_qty()
+                        << " sell_qty=" << exposureBlue.get_outstanding_sell_qty()
+                        << " pnl="      << pnlBlue.get_realized_pnl()
+                        << "\n";
+
+                std::cout << "[GOLD]"
+                        << " pos="      << positionGold.getPosition().raw()
+                        << " buy_exp="  << exposureGold.get_buy_exposure()
+                        << " sell_exp=" << exposureGold.get_sell_exposure()
+                        << " buy_qty="  << exposureGold.get_outstanding_buy_qty()
+                        << " sell_qty=" << exposureGold.get_outstanding_sell_qty()
+                        << " pnl="      << pnlGold.get_realized_pnl()
+                        << "\n";
             } 
         }
 
