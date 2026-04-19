@@ -62,6 +62,11 @@ void Strategy::on_market_update(uint32_t symbol, const OrderBook& book,
         }
     }
 
+    std::cout << "[STRATEGY] best_bid=" << best_bid.raw()
+          << " best_ask=" << best_ask.raw()
+          << " our_bid=" << skewed_bid.raw()
+          << " our_ask=" << skewed_ask.raw() << "\n";
+
     // Post new two-sided quote (postQuote also fires slop if enabled)
     postQuote(symbol, skewed_bid, skewed_ask, qty);
 }
@@ -133,7 +138,7 @@ std::pair<Price, Price> Strategy::applySkew(Price bid, Price ask, int32_t pos) c
 
     if (pos > 0) {
         uint32_t new_bid = bid.raw() > static_cast<uint32_t>(shift) ? bid.raw() - shift : 1;
-        uint32_t new_ask = ask.raw() > static_cast<uint32_t>(shift) ? ask.raw() - shift : 1;
+        uint32_t new_ask = ask.raw() > static_cast<uint32_t>(shift) ? ask.raw() - shift : new_bid + 1;
         return {Price(new_bid), Price(new_ask)};
     } else {
         return {Price(bid.raw() + shift), Price(ask.raw() + shift)};

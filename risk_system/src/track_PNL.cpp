@@ -6,10 +6,12 @@ PNLTracker::PNLTracker(PositionTracker& pos)
 
 void PNLTracker::on_fill(SIDE side, uint32_t qty, int32_t price) {
     int64_t notional = static_cast<int64_t>(qty) * price;
-    if (side == SIDE::BUY)
+    if (side == SIDE::BUY) {
         total_buy_notional_  += notional;
-    else
+    }
+    else {
         total_sell_notional_ += notional;
+    }
 }
 
 void PNLTracker::update_mark_price(int32_t mark_price) {
@@ -17,6 +19,8 @@ void PNLTracker::update_mark_price(int32_t mark_price) {
 }
 
 int64_t PNLTracker::get_realized_pnl() const {
+    std::cout << total_buy_notional_ << std::endl;
+    std::cout << total_sell_notional_ << std::endl;
     return total_sell_notional_ - total_buy_notional_;
 }
 

@@ -2,20 +2,20 @@
 
 // Strategy Parameters
 MMParams params {
-    .base_qty        = 10,
-    .max_qty         = 50,
+    .base_qty        = 1,
+    .max_qty         = 10,
     .depth_levels    = 5,
     .min_book_qty    = 20,
 
-    .max_position    = 1000,
-    .skew_threshold  = 20,
+    .max_position    = 10,
+    .skew_threshold  = 5,
     .skew_factor     = 0.1,
 
     .slope_factor    = 0.5,
     .slope_threshold = 0.2,
 
     .min_edge        = 1,
-    .max_edge        = 5,
+    .max_edge        = 10,
     .stale_ticks     = 2,
 
     .slop_enabled    = true,
@@ -27,18 +27,18 @@ MMParams params {
 
 // Risk System
 RiskLimits riskLimits {
-    .max_order_qty        = 1000,
-    .max_qty_per_side     = 100,
-    .max_exposure         = 2000,
-    .min_price            = 300,
+    .max_order_qty        = 10,
+    .max_qty_per_side     = 10,
+    .max_exposure         = 10,
+    .min_price            = 10,
     .max_price            = 1000,
     .max_price_bands      = 0.05,
-    .max_position         = 1000,
-    .max_orders_per_second = 50,
+    .max_position         = 10,
+    .max_orders_per_second = 10,
     .max_orders_per_seq   = 5,
     .max_unacked_orders   = 20,
     .shutdown_min_pnl     = -200,
-    .shutdown_max_position = 1500,
+    .shutdown_max_position = 10,
 };
 
 // Global flag for graceful shutdown
@@ -222,8 +222,8 @@ int main(int argc, char* argv[]) {
         Strategy marketMakerGold(positionGold, orderSender, params, exposureGold);
         Strategy marketMakerBlue(positionBlue, orderSender, params, exposureBlue);
 
-        RiskSystem riskCheckerGold(marketMakerGold, orderSender, positionGold, exposureGold, riskLimits);
-        RiskSystem riskCheckerBlue(marketMakerBlue, orderSender, positionBlue, exposureBlue, riskLimits);
+        RiskSystem riskCheckerGold(marketMakerGold, orderSender, positionGold, exposureGold, riskLimits, pnlGold);
+        RiskSystem riskCheckerBlue(marketMakerBlue, orderSender, positionBlue, exposureBlue, riskLimits, pnlBlue);
 
         riskCheckerGold.wire_callbacks(1);
         riskCheckerBlue.wire_callbacks(2);   

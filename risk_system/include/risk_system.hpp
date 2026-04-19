@@ -32,7 +32,7 @@ struct RiskLimits {
 // ── RiskSystem ────────────────────────────────────────────────────────────────
 class RiskSystem {
 public:
-    RiskSystem(Strategy& strat, OrderEntryClient& oe, PositionTracker& pos, ExposureTracker& exposure, RiskLimits limits);
+    RiskSystem(Strategy& strat, OrderEntryClient& oe, PositionTracker& pos, ExposureTracker& exposure, RiskLimits limits, PNLTracker& pnl);
     ~RiskSystem();
 
     // Wire OEClient callbacks to update PositionTracker and PNLTracker on fills
@@ -59,7 +59,6 @@ public:
 
     // Accessors for monitoring
     ExposureTracker& get_exposure_tracker() { return exposure_; }
-    PNLTracker&      get_pnl_tracker()      { return pnl_; }
 
 private:
     Strategy&         strat_;
@@ -67,7 +66,7 @@ private:
     PositionTracker&  pos_;
     RiskLimits        limits_;
     ExposureTracker   exposure_;
-    PNLTracker        pnl_;
+    PNLTracker&       pnl_;
 
     uint32_t symbol_id_ = 0;
 

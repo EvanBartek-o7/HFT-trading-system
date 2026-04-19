@@ -20,14 +20,14 @@ public:
     uint32_t get_outstanding_buy_qty()  const;
     uint32_t get_outstanding_sell_qty() const;
 
+    // Returns {outstanding_buy_qty, outstanding_sell_qty} for PENDING/LIVE/PARTIALLY_FILLED orders
+    std::pair<uint32_t, uint32_t> sum_outstanding() const;
+
 private:
     OrderEntryClient& oe_;
     PositionTracker&  pos_;
 
     uint32_t symbol_id_;
-
-    // Returns {outstanding_buy_qty, outstanding_sell_qty} for PENDING/LIVE/PARTIALLY_FILLED orders
-    std::pair<uint32_t, uint32_t> sum_outstanding() const;
 };
 
 #endif // TRACK_EXPOSURE_HPP

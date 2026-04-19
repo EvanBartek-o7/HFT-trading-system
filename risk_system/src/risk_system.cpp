@@ -4,13 +4,13 @@
 #include <cmath>
 #include <cstdlib>
 
-RiskSystem::RiskSystem(Strategy& strat, OrderEntryClient& oe, PositionTracker& pos, ExposureTracker& exposure, RiskLimits limits)
+RiskSystem::RiskSystem(Strategy& strat, OrderEntryClient& oe, PositionTracker& pos, ExposureTracker& exposure, RiskLimits limits, PNLTracker& pnl)
     : strat_(strat)
     , oe_(oe)
     , pos_(pos)
     , exposure_(exposure)
     , limits_(limits)
-    , pnl_(pos)
+    , pnl_(pnl)
     , second_window_start_(std::chrono::steady_clock::now())
 {}
 
@@ -19,20 +19,45 @@ RiskSystem::~RiskSystem() {}
 // ── Callback wiring ───────────────────────────────────────────────────────────
 
 void RiskSystem::wire_callbacks(uint32_t symbol_id) {
-    symbol_id_ = symbol_id; // store it as a member
+    symbol_id_ = symbol_id;
 
-    auto prev_fill = oe_.callbacks.on_fill; // capture existing callback
-
+    auto prev_fill = oe_.callbacks.on_fill;
     oe_.callbacks.on_fill = [this, prev_fill](const order_fill& f) {
-        // Chain: call previous callback first
-        if (prev_fill) prev_fill(f);
-
         const TrackedOrder* order = oe_.getOrder(f.order_id);
-        if (order && order->symbol == symbol_id_) { // only handle our symbol
-            pos_.update_position(order->side, Quantity{f.quantity});
-            pnl_.on_fill(order->side, f.quantity, f.price);
+        bool     relevant = order && order->symbol == symbol_id_;
+        SIDE     side     = relevant ? order->side : SIDE::BUY;
+        uint32_t qty      = f.quantity;
+        int32_t  price    = f.price;
+
+        if (prev_fill) prev_fill(f);  // OE client marks order FILLED/PARTIALLY_FILLED here
+
+        if (relevant) {
+            pos_.update_position(side, Quantity{qty});
+            pnl_.on_fill(side, qty, price);
+            // No exposure_.on_fill() needed — sum_outstanding() re-derives from order state
             check_shutdown_conditions();
         }
+    };
+
+    // ── Ack ──────────────────────────────────────────────────────────────────
+    auto prev_ack = oe_.callbacks.on_ack;
+    oe_.callbacks.on_ack = [prev_ack](const order_ack& a) {
+        if (prev_ack) prev_ack(a);
+        // OE client marks order LIVE here; exposure picks it up automatically
+    };
+
+    // ── Closed ───────────────────────────────────────────────────────────────
+    auto prev_closed = oe_.callbacks.on_closed;
+    oe_.callbacks.on_closed = [prev_closed](const order_closed& c) {
+        if (prev_closed) prev_closed(c);
+        // OE client marks order CANCELLED here; exposure picks it up automatically
+    };
+
+    // ── Reject ───────────────────────────────────────────────────────────────
+    auto prev_reject = oe_.callbacks.on_reject;
+    oe_.callbacks.on_reject = [prev_reject](const order_reject& r) {
+        if (prev_reject) prev_reject(r);
+        // OE client marks order REJECTED here; exposure picks it up automatically
     };
 }
 
@@ -46,11 +71,13 @@ void RiskSystem::update_market(int32_t best_bid, int32_t best_ask) {
     best_bid_ = best_bid;
     best_ask_ = best_ask;
     pnl_.update_mark_price((best_bid + best_ask) / 2);
+    check_shutdown_conditions();  // re-evaluate PnL every market data tick
 }
 
 // ── Order validation ──────────────────────────────────────────────────────────
 
 bool RiskSystem::check_order(SIDE side, uint32_t qty, int32_t price) {
+    auto [outstanding_buy, outstanding_sell] = exposure_.sum_outstanding(); 
 
     // (6) Reject everything once an emergency shutdown has been triggered
     if (shutdown_triggered_) {

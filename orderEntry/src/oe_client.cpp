@@ -376,6 +376,9 @@ bool OrderEntryClient::pollResponse() {
 
 void OrderEntryClient::poll() {
     while (pollResponse()) {}
+
+    // std::cerr << "[DEBUG] poll() done, errno=" << errno 
+    //           << " (" << strerror(errno) << ")\n";
 }
 
 void OrderEntryClient::drainResponses(int timeout_ms) {
