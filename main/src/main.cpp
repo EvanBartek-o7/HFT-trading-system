@@ -15,7 +15,7 @@ MMParams params {
     .slope_threshold = 0.2,
 
     .min_edge        = 1,
-    .max_edge        = 10,
+    .max_edge        = 20,
     .stale_ticks     = 2,
 
     .slop_enabled    = true,

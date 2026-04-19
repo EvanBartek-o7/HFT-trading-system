@@ -10,6 +10,7 @@ Strategy::Strategy(PositionTracker& pos, OrderEntryClient& oe, MMParams params, 
     , oe_(oe)
     , params_(params)
     , exposure_(exposure)
+    , shutdown_(false)        
     , rng_(std::random_device{}())
 {}
 
@@ -20,6 +21,8 @@ Strategy::~Strategy() {}
 void Strategy::on_market_update(uint32_t symbol, const OrderBook& book,
                                 double slope, uint32_t bid_depth, uint32_t ask_depth,
                                 uint32_t qty) {
+    if (shutdown_) return;
+
     // Not enough liquidity — pull quotes and wait
     if (bid_depth + ask_depth < params_.min_book_qty) {
         cancelQuotes(symbol);
@@ -97,7 +100,8 @@ std::pair<uint32_t, uint32_t> Strategy::sampleDepth(const OrderBook& book) const
 double Strategy::calcSlope(uint32_t bid_depth, uint32_t ask_depth) const {
     uint32_t total = bid_depth + ask_depth;
     if (total == 0) return 0.0;
-    return static_cast<double>(bid_depth - ask_depth) / static_cast<double>(total);
+    return (static_cast<double>(bid_depth) - static_cast<double>(ask_depth))
+           / static_cast<double>(total);
 }
 
 // ── Mid adjustment ────────────────────────────────────────────────────────────
@@ -124,7 +128,7 @@ uint32_t Strategy::calcEdge(int32_t pos) const {
     if (excess <= 0) return params_.min_edge;
 
     uint32_t widened = params_.min_edge
-                     + static_cast<uint32_t>(excess * params_.skew_factor);
+                 + static_cast<uint32_t>(std::round(excess * params_.skew_factor));
     return std::clamp(widened, params_.min_edge, params_.max_edge);
 }
 
@@ -134,7 +138,7 @@ std::pair<Price, Price> Strategy::applySkew(Price bid, Price ask, int32_t pos) c
     if (std::abs(pos) < params_.skew_threshold) return {bid, ask};
 
     int32_t excess = std::abs(pos) - params_.skew_threshold;
-    int32_t shift  = static_cast<int32_t>(excess * params_.skew_factor);
+    int32_t shift = static_cast<int32_t>(excess * params_.skew_factor);
 
     if (pos > 0) {
         uint32_t new_bid = bid.raw() > static_cast<uint32_t>(shift) ? bid.raw() - shift : 1;
@@ -220,5 +224,6 @@ void Strategy::cancel_all_orders() {
 }
 
 void Strategy::shutdown() {
+    shutdown_ = true;         // ← add this before cancelling
     cancel_all_orders();
 }

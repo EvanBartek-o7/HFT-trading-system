@@ -89,6 +89,7 @@ private:
     OrderEntryClient& oe_;
     ExposureTracker&  exposure_;
     MMParams          params_;
+    bool              shutdown_;
 
     mutable std::mt19937 rng_;  // seeded once in constructor, used for slop randomisation
 
