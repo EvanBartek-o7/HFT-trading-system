@@ -39,7 +39,9 @@ void Strategy::on_market_update(uint32_t symbol, const OrderBook& book,
 
     Price best_bid = bids.begin()->first;
     Price best_ask = asks.begin()->first;
-    Price raw_mid  = Price((best_bid.raw() + best_ask.raw()) / 2);
+
+    // Quantity-weighted
+    Price raw_mid = calcWeightedMid(book);
 
     // Adjust mid using the caller-supplied slope
     Price adj_mid = adjustMid(raw_mid, slope);
@@ -104,6 +106,25 @@ double Strategy::calcSlope(uint32_t bid_depth, uint32_t ask_depth) const {
            / static_cast<double>(total);
 }
 
+// ── Weighted mid ──────────────────────────────────────────────────────────────
+
+Price Strategy::calcWeightedMid(const OrderBook& book) const {
+    auto [bid_qty, bid_price, ask_qty, ask_price] = book.getBestBidAsk();
+
+    uint32_t bq = bid_qty.raw();
+    uint32_t aq = ask_qty.raw();
+    uint32_t total = bq + aq;
+
+    if (total == 0)
+        return Price((bid_price.raw() + ask_price.raw()) / 2);
+
+    // Weight mid toward the side with LESS size:
+    // heavy ask side → mid pulls toward bid (bearish)
+    // heavy bid side → mid pulls toward ask (bullish)
+    uint32_t weighted = (bid_price.raw() * aq + ask_price.raw() * bq) / total;
+    return Price(weighted);
+}
+
 // ── Mid adjustment ────────────────────────────────────────────────────────────
 
 Price Strategy::adjustMid(Price raw_mid, double slope) const {
@@ -138,14 +159,18 @@ std::pair<Price, Price> Strategy::applySkew(Price bid, Price ask, int32_t pos) c
     if (std::abs(pos) < params_.skew_threshold) return {bid, ask};
 
     int32_t excess = std::abs(pos) - params_.skew_threshold;
-    int32_t shift = static_cast<int32_t>(excess * params_.skew_factor);
+    int32_t shift  = static_cast<int32_t>(std::round(excess * params_.skew_factor));
 
     if (pos > 0) {
+        // Long — skew quotes down to encourage selling
         uint32_t new_bid = bid.raw() > static_cast<uint32_t>(shift) ? bid.raw() - shift : 1;
-        uint32_t new_ask = ask.raw() > static_cast<uint32_t>(shift) ? ask.raw() - shift : new_bid + 1;
+        uint32_t new_ask = std::max(ask.raw() - static_cast<uint32_t>(shift),
+                                    new_bid + params_.min_edge);
         return {Price(new_bid), Price(new_ask)};
     } else {
-        return {Price(bid.raw() + shift), Price(ask.raw() + shift)};
+        // Short — move entire quote up but compress ask toward mid
+        int32_t half = shift / 2;
+        return {Price(bid.raw() + shift), Price(ask.raw() + half)};
     }
 }
 

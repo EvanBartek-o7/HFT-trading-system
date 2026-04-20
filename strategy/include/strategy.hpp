@@ -103,6 +103,7 @@ private:
 
     // ── Internal pricing helpers ──────────────────────────────────────────────
 
+    Price    calcWeightedMid(const OrderBook& book) const;
     Price    adjustMid(Price raw_mid, double slope) const;
     uint32_t calcEdge(int32_t position) const;
     std::pair<Price, Price> applySkew(Price bid, Price ask, int32_t position) const;

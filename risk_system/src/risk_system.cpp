@@ -175,19 +175,28 @@ bool RiskSystem::check_order(SIDE side, uint32_t qty, int32_t price) {
     }
 
     // (e) Position at limit — reject orders that would increase |position|
-    int32_t pos = static_cast<int32_t>(pos_.getPosition().raw());
-    if (std::abs(pos) >= limits_.max_position) {
-        if (side == SIDE::BUY && pos >= 0) {
-            std::cerr << "[RISK] REJECT (e): position=" << pos
-                      << " already at max=" << limits_.max_position
-                      << ", cannot send more BUY orders\n";
-            return false;
-        }
-        if (side == SIDE::SELL && pos <= 0) {
-            std::cerr << "[RISK] REJECT (e): position=" << pos
-                      << " already at max short=" << -limits_.max_position
-                      << ", cannot send more SELL orders\n";
-            return false;
+    {
+        int32_t pos = static_cast<int32_t>(pos_.getPosition().raw());
+        auto [outstanding_buy, outstanding_sell] = exposure_.sum_outstanding();
+
+        if (side == SIDE::BUY) {
+            int32_t projected = pos + static_cast<int32_t>(outstanding_buy)
+                                    + static_cast<int32_t>(qty);
+            if (projected > static_cast<int32_t>(limits_.max_position)) {
+                std::cerr << "[RISK] REJECT (e): projected long=" << projected
+                        << " exceeds max=" << limits_.max_position << "\n";
+                return false;
+            }
+            // Always allow buys if we're short (flattening)
+        } else {
+            int32_t projected = pos - static_cast<int32_t>(outstanding_sell)
+                                    - static_cast<int32_t>(qty);
+            if (projected < -static_cast<int32_t>(limits_.max_position)) {
+                std::cerr << "[RISK] REJECT (e): projected short=" << projected
+                        << " exceeds max short=" << -static_cast<int32_t>(limits_.max_position) << "\n";
+                return false;
+            }
+            // Always allow sells if we're long (flattening)
         }
     }
 
@@ -265,20 +274,25 @@ bool RiskSystem::check_modify(uint64_t order_id, SIDE side, uint32_t new_qty, in
     return check_order(side, static_cast<uint32_t>(delta), new_price);
 }
 
-// ── Emergency shutdown ────────────────────────────────────────────────────────
-
 void RiskSystem::check_shutdown_conditions() {
-    if (shutdown_triggered_) return;  // already shut down
+    if (shutdown_triggered_) return;
 
-    int64_t total_pnl = pnl_.get_total_pnl();
-    int32_t pos       = static_cast<int32_t>(pos_.getPosition().raw());
+    int64_t realized = pnl_.get_realized_pnl();
+    int64_t total    = pnl_.get_total_pnl();
+    int32_t pos      = static_cast<int32_t>(pos_.getPosition().raw());
 
-    if (total_pnl < limits_.shutdown_min_pnl) {
-        std::cerr << "[RISK] EMERGENCY SHUTDOWN: PNL=" << total_pnl
+    // Use total PnL if we have a valid mark, otherwise fall back to realized only
+    int64_t pnl_to_check = (best_bid_ > 0 && best_ask_ > 0) ? total : realized;
+
+    if (pnl_to_check < limits_.shutdown_min_pnl) {
+        std::cerr << "[RISK] EMERGENCY SHUTDOWN: PNL=" << pnl_to_check
                   << " below minimum=" << limits_.shutdown_min_pnl << "\n";
         shutdown_triggered_ = true;
         shutdown();
-    } else if (std::abs(pos) > limits_.shutdown_max_position) {
+        return;
+    }
+
+    if (std::abs(pos) > static_cast<int32_t>(limits_.shutdown_max_position)) {
         std::cerr << "[RISK] EMERGENCY SHUTDOWN: |position|=" << std::abs(pos)
                   << " exceeds max=" << limits_.shutdown_max_position << "\n";
         shutdown_triggered_ = true;
@@ -295,4 +309,5 @@ void RiskSystem::cancel_all_orders() {
 void RiskSystem::shutdown() {
     cancel_all_orders();
     strat_.shutdown();
+    oe_.disconnect();  
 }

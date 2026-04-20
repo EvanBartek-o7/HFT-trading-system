@@ -25,9 +25,9 @@ public:
 
 private:
     PositionTracker& pos_;
-    int64_t total_buy_notional_  = 0;  // sum of price*qty for all buy fills
-    int64_t total_sell_notional_ = 0;  // sum of price*qty for all sell fills
-    int32_t mark_price_          = 0;
+    int64_t realized_pnl_ = 0;
+    double  avg_cost_     = 0.0;
+    int32_t mark_price_   = 0;
 };
 
 #endif // TRACK_PNL_HPP

@@ -5,18 +5,18 @@ MMParams params {
     .base_qty        = 1,
     .max_qty         = 10,
     .depth_levels    = 5,
-    .min_book_qty    = 20,
+    .min_book_qty    = 5,
 
     .max_position    = 10,
-    .skew_threshold  = 5,
-    .skew_factor     = 0.1,
+    .skew_threshold  = 3,
+    .skew_factor     = 1.5,
 
-    .slope_factor    = 0.5,
+    .slope_factor    = 0.02,
     .slope_threshold = 0.2,
 
-    .min_edge        = 1,
+    .min_edge        = 3,
     .max_edge        = 20,
-    .stale_ticks     = 2,
+    .stale_ticks     = 5,
 
     .slop_enabled    = true,
     .slop_min_ticks  = 1,
@@ -30,14 +30,14 @@ RiskLimits riskLimits {
     .max_order_qty        = 10,
     .max_qty_per_side     = 10,
     .max_exposure         = 10,
-    .min_price            = 10,
-    .max_price            = 1000,
+    .min_price            = 100,
+    .max_price            = 10000,
     .max_price_bands      = 0.05,
     .max_position         = 10,
     .max_orders_per_second = 10,
     .max_orders_per_seq   = 5,
     .max_unacked_orders   = 20,
-    .shutdown_min_pnl     = -200,
+    .shutdown_min_pnl     = -500,
     .shutdown_max_position = 10,
 };
 
@@ -323,19 +323,16 @@ int main(int argc, char* argv[]) {
 
                 if (!handler.isCaughtUp()) continue;
 
-                // --- BLUE ---
+                // ── Seq update ────────────────────────────────────────────────
+                riskCheckerGold.on_seq_update();
                 riskCheckerBlue.on_seq_update();
 
-                // --- GOLD ---
-                riskCheckerGold.on_seq_update();
-
+                // ── Gold ──────────────────────────────────────────────────────
                 const OrderBook* bookGold = getBook(handler, Symbol(1));
                 if (bookGold) {
                     auto [bid_qty, bid_price, ask_qty, ask_price] = bookGold->getBestBidAsk();
-
                     if (bid_price.raw() != 0 && ask_price.raw() != 0) {
                         riskCheckerGold.update_market(bid_price.raw(), ask_price.raw());
-
                         auto [bid_depth, ask_depth] = marketMakerGold.sampleDepth(*bookGold);
                         double   slope = marketMakerGold.calcSlope(bid_depth, ask_depth);
                         uint32_t qty   = marketMakerGold.calcQty(bid_depth + ask_depth);
@@ -343,26 +340,39 @@ int main(int argc, char* argv[]) {
                     }
                 }
 
-                // --- STATUS PRINT ---
-                std::cout << "[BLUE]"
-                        << " pos=" << static_cast<int32_t>(positionBlue.getPosition().raw())
-                        << " net_exp="  << exposureBlue.get_net_exposure()
-                        << " buy_exp="  << exposureBlue.get_buy_exposure()
-                        << " sell_exp=" << exposureBlue.get_sell_exposure()
-                        << " buy_qty="  << exposureBlue.get_outstanding_buy_qty()
-                        << " sell_qty=" << exposureBlue.get_outstanding_sell_qty()
-                        << " pnl="      << pnlBlue.get_realized_pnl()
-                        << "\n";
+                // ── Blue ──────────────────────────────────────────────────────
+                const OrderBook* bookBlue = getBook(handler, Symbol(2));
+                if (bookBlue) {
+                    auto [bid_qty, bid_price, ask_qty, ask_price] = bookBlue->getBestBidAsk();
+                    if (bid_price.raw() != 0 && ask_price.raw() != 0) {
+                        riskCheckerBlue.update_market(bid_price.raw(), ask_price.raw());
+                        auto [bid_depth, ask_depth] = marketMakerBlue.sampleDepth(*bookBlue);
+                        double   slope = marketMakerBlue.calcSlope(bid_depth, ask_depth);
+                        uint32_t qty   = marketMakerBlue.calcQty(bid_depth + ask_depth);
+                        marketMakerBlue.on_market_update(2, *bookBlue, slope, bid_depth, ask_depth, qty);
+                    }
+                }
 
-                std::cout << "[GOLD]"
-                        << " pos=" << static_cast<int32_t>(positionGold.getPosition().raw())
-                        << " net_exp="  << exposureGold.get_net_exposure()
-                        << " buy_exp="  << exposureGold.get_buy_exposure()
-                        << " sell_exp=" << exposureGold.get_sell_exposure()
-                        << " buy_qty="  << exposureGold.get_outstanding_buy_qty()
-                        << " sell_qty=" << exposureGold.get_outstanding_sell_qty()
-                        << " pnl="      << pnlGold.get_realized_pnl()
-                        << "\n";
+                // ── Status print ──────────────────────────────────────────────
+                auto printStatus = [](const char* name,
+                                    PositionTracker& pos,
+                                    ExposureTracker& exp,
+                                    PNLTracker&      pnl) {
+                    std::cout << "[" << name << "]"
+                            << " pos="      << static_cast<int32_t>(pos.getPosition().raw())
+                            << " net_exp="  << exp.get_net_exposure()
+                            << " buy_exp="  << exp.get_buy_exposure()
+                            << " sell_exp=" << exp.get_sell_exposure()
+                            << " buy_qty="  << exp.get_outstanding_buy_qty()
+                            << " sell_qty=" << exp.get_outstanding_sell_qty()
+                            << " rpnl="     << pnl.get_realized_pnl()
+                            << " upnl="     << pnl.get_unrealized_pnl()
+                            << " total="    << pnl.get_total_pnl()
+                            << "\n";
+                };
+
+                printStatus("GOLD", positionGold, exposureGold, pnlGold);
+                printStatus("BLUE", positionBlue, exposureBlue, pnlBlue);
             } 
         }
 
