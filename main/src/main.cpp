@@ -14,11 +14,11 @@ MMParams params {
     .slope_factor    = 0.02,
     .slope_threshold = 0.2,
 
-    .min_edge        = 3,
-    .max_edge        = 20,
+    .min_edge        = 2,
+    .max_edge        = 10,
     .stale_ticks     = 5,
 
-    .slop_enabled    = true,
+    .slop_enabled    = false,
     .slop_min_ticks  = 1,
     .slop_max_ticks  = 3,
     .slop_min_qty    = 1,
@@ -377,6 +377,58 @@ int main(int argc, char* argv[]) {
         }
 
         std::cout << std::endl << "Disconnecting sender from exchange..." << std::endl;
+        std::cout << "\nShutting down — cancelling all open orders...\n";
+        riskCheckerGold.cancel_all_orders();
+        riskCheckerBlue.cancel_all_orders();
+
+        auto flattenPosition = [&](PositionTracker& pos, ExposureTracker& exp, int symbol_id, const char* name) {
+            int32_t net = static_cast<int32_t>(pos.getPosition().raw());
+            if (net == 0) return;
+
+            // If long, sell to flatten; if short, buy to flatten
+            SIDE side = (net > 0) ? SIDE::SELL : SIDE::BUY;
+            uint32_t qty = static_cast<uint32_t>(std::abs(net));
+
+            // Use the best opposing price to guarantee a fill — cross the spread aggressively
+            const OrderBook* book = getBook(handler, Symbol(symbol_id));
+            if (!book) {
+                std::cerr << "[WARN] No book for " << name << ", cannot flatten\n";
+                return;
+            }
+
+            auto [bid_qty, bid_price, ask_qty, ask_price] = book->getBestBidAsk();
+            uint32_t price = (side == SIDE::SELL) ? bid_price.raw() : ask_price.raw();
+
+            if (price == 0) {
+                std::cerr << "[WARN] No valid price for " << name << ", cannot flatten\n";
+                return;
+            }
+
+            std::cout << "[FLATTEN] " << name << " sending " << (side == SIDE::SELL ? "SELL" : "BUY")
+                    << " qty=" << qty << " @ " << price << "\n";
+
+            orderSender.sendNewOrder(
+                symbol_id,
+                (side == SIDE::SELL) ? SIDE::SELL : SIDE::BUY,
+                qty,
+                static_cast<int32_t>(price),
+                ORDER_FLAGS::NONE
+            );
+        };
+
+        flattenPosition(positionGold, exposureGold, 1, "GOLD");
+        flattenPosition(positionBlue, exposureBlue, 2, "BLUE");
+
+        // Give the exchange a moment to process cancels before we drop the connection
+        std::this_thread::sleep_for(std::chrono::milliseconds(200));
+
+        // Drain fill confirmations
+        for (int i = 0; i < 100 && orderSender.isConnected(); ++i) {
+            orderSender.poll();
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+
+        std::cout << "Disconnecting from exchange...\n";
         orderSender.disconnect();
         
     } catch (const std::exception& e) {

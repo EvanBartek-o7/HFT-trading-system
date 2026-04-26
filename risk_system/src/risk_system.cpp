@@ -309,5 +309,5 @@ void RiskSystem::cancel_all_orders() {
 void RiskSystem::shutdown() {
     cancel_all_orders();
     strat_.shutdown();
-    oe_.disconnect();  
+    if (oe_.isConnected()) oe_.disconnect();  // guard added
 }

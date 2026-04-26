@@ -169,6 +169,8 @@ std::pair<Price, Price> Strategy::applySkew(Price bid, Price ask, int32_t pos) c
         return {Price(new_bid), Price(new_ask)};
     } else {
         // Short — move entire quote up but compress ask toward mid
+        // int32_t half = shift / 2;
+        // return {Price(bid.raw() + shift), Price(ask.raw() + half)};
         int32_t half = shift / 2;
         return {Price(bid.raw() + shift), Price(ask.raw() + half)};
     }
@@ -177,6 +179,13 @@ std::pair<Price, Price> Strategy::applySkew(Price bid, Price ask, int32_t pos) c
 // ── Quote posting ─────────────────────────────────────────────────────────────
 
 void Strategy::postQuote(uint32_t symbol, Price bid, Price ask, uint32_t qty) {
+    // Ensure we're not crossing the spread or posting invalid prices
+    if (bid.raw() == 0 || ask.raw() == 0 || bid.raw() >= ask.raw()) {
+        std::cerr << "[STRATEGY] Invalid quote prices bid=" << bid.raw() 
+                  << " ask=" << ask.raw() << ", skipping\n";
+        return;
+    }
+
     cancelQuotes(symbol);
 
     uint64_t bid_id = oe_.sendNewOrder(symbol, SIDE::BUY,  qty, bid.raw());
@@ -235,8 +244,23 @@ void Strategy::cancelQuotes(uint32_t symbol) {
     auto it = quotes_.find(symbol);
     if (it == quotes_.end()) return;
 
-    if (it->second.bid_id != 0) oe_.sendDeleteOrder(it->second.bid_id);
-    if (it->second.ask_id != 0) oe_.sendDeleteOrder(it->second.ask_id);
+    if (it->second.bid_id != 0) {
+        const TrackedOrder* o = oe_.getOrder(it->second.bid_id);
+        if (o && (o->state == OrderState::LIVE || 
+                  o->state == OrderState::PARTIALLY_FILLED ||
+                  o->state == OrderState::PENDING)) {
+            oe_.sendDeleteOrder(it->second.bid_id);
+        }
+    }
+
+    if (it->second.ask_id != 0) {
+        const TrackedOrder* o = oe_.getOrder(it->second.ask_id);
+        if (o && (o->state == OrderState::LIVE || 
+                  o->state == OrderState::PARTIALLY_FILLED ||
+                  o->state == OrderState::PENDING)) {
+            oe_.sendDeleteOrder(it->second.ask_id);
+        }
+    }
 
     quotes_.erase(it);
 }
