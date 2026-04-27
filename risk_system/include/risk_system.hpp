@@ -32,11 +32,11 @@ struct RiskLimits {
 // ── RiskSystem ────────────────────────────────────────────────────────────────
 class RiskSystem {
 public:
-    RiskSystem(Strategy& strat, OrderEntryClient& oe, PositionTracker& pos, ExposureTracker& exposure, RiskLimits limits);
+    RiskSystem(Strategy& strat, OrderEntryClient& oe, PositionTracker& pos, ExposureTracker& exposure, RiskLimits limits, PNLTracker& pnl);
     ~RiskSystem();
 
     // Wire OEClient callbacks to update PositionTracker and PNLTracker on fills
-    void wire_callbacks();
+    void wire_callbacks(uint32_t symbol_id);
 
     // Gate for new orders — returns true if the order is allowed
     bool check_order(SIDE side, uint32_t qty, int32_t price);
@@ -59,7 +59,6 @@ public:
 
     // Accessors for monitoring
     ExposureTracker& get_exposure_tracker() { return exposure_; }
-    PNLTracker&      get_pnl_tracker()      { return pnl_; }
 
 private:
     Strategy&         strat_;
@@ -67,7 +66,9 @@ private:
     PositionTracker&  pos_;
     RiskLimits        limits_;
     ExposureTracker   exposure_;
-    PNLTracker        pnl_;
+    PNLTracker&       pnl_;
+
+    uint32_t symbol_id_ = 0;
 
     // (f) orders-per-second rate limiter
     uint32_t                               orders_this_second_ = 0;

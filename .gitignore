@@ -19,3 +19,5 @@
 # Editor/IDE-specific files and directories
 **/.vscode/
 **/*.swp
+# All log tracking files
+*.txt

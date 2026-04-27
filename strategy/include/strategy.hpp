@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <string>
 #include <algorithm>
+#include <random>
 #include <unordered_map>
 #include "types.hpp"
 #include "orderBook.hpp"
@@ -26,17 +27,22 @@ struct MMParams {
     int32_t  max_position;      // Hard position limit — stop quoting one side if breached
     int32_t  skew_threshold;    // Position size at which we start leaning quotes
     double   skew_factor;       // How aggressively to skew per unit of excess position
-                                // e.g. 0.1 = shift quote by 10% of edge per unit over threshold
 
     // Slope — measures book imbalance / pressure, used to tilt mid estimate
     double   slope_factor;      // Weight applied to bid/ask depth imbalance when adjusting mid
-                                // e.g. 0.5 = shift mid by 50% of imbalance signal
     double   slope_threshold;   // Minimum imbalance ratio to act on (e.g. 0.2 = 20% imbalance)
 
     // Spread
     uint32_t min_edge;          // Minimum half-spread in ticks (never quote tighter than this)
     uint32_t max_edge;          // Maximum half-spread in ticks
     uint32_t stale_ticks;       // Requote if our price drifts more than this from market
+
+    // Slop — randomised noise orders placed just outside real quotes to obscure strategy
+    bool     slop_enabled;      // Master switch
+    uint32_t slop_min_ticks;    // Min extra ticks beyond real quote price (e.g. 1)
+    uint32_t slop_max_ticks;    // Max extra ticks beyond real quote price (e.g. 3)
+    uint32_t slop_min_qty;      // Min qty per slop order
+    uint32_t slop_max_qty;      // Max qty per slop order
 };
 
 // ── Strategy ──────────────────────────────────────────────────────────────────
@@ -49,9 +55,16 @@ public:
     Quantity get_total_qty_sold()   { return position_.getTotalQtySold(); }
     Quantity get_position()         { return position_.getPosition(); }
 
-    // Main entry point — call once per live market data packet per symbol
-    // Samples depth, computes slope, adjusts mid, then requotes if needed
-    void on_market_update(uint32_t symbol, const OrderBook& book);
+    // Main entry point — call once per live market data packet per symbol.
+    // Caller pre-computes slope, depth, and qty before calling.
+    //
+    //   slope     : bid/ask imbalance in [-1, 1]; positive = more bid pressure
+    //   bid_depth : total qty across sampled bid levels
+    //   ask_depth : total qty across sampled ask levels
+    //   qty       : desired order size for this update
+    void on_market_update(uint32_t symbol, const OrderBook& book,
+                          double slope, uint32_t bid_depth, uint32_t ask_depth,
+                          uint32_t qty);
 
     // Cancel resting quotes for a symbol
     void cancelQuotes(uint32_t symbol);
@@ -59,11 +72,26 @@ public:
     void cancel_all_orders();
     void shutdown();
 
+    // ── Public helpers — callers use these to drive on_market_update ──────────
+
+    // Sample `depth_levels` levels of the book and return total qty on each side
+    std::pair<uint32_t, uint32_t> sampleDepth(const OrderBook& book) const;
+
+    // Compute slope signal: (bid_depth - ask_depth) / (bid_depth + ask_depth)
+    // Returns value in [-1, 1]. Positive = more buying pressure
+    double calcSlope(uint32_t bid_depth, uint32_t ask_depth) const;
+
+    // Compute order qty based on depth signal — more depth = larger size
+    uint32_t calcQty(uint32_t total_depth) const;
+
 private:
     PositionTracker&  position_;
     OrderEntryClient& oe_;
-    ExposureTracker& exposure_;
+    ExposureTracker&  exposure_;
     MMParams          params_;
+    bool              shutdown_;
+
+    mutable std::mt19937 rng_;  // seeded once in constructor, used for slop randomisation
 
     struct Quotes {
         uint64_t bid_id    = 0;
@@ -75,33 +103,22 @@ private:
 
     // ── Internal pricing helpers ──────────────────────────────────────────────
 
-    // Sample `depth_levels` levels of the book and return total qty on each side
-    // Used to size orders and compute slope
-    std::pair<uint32_t, uint32_t> sampleDepth(const OrderBook& book) const;
-
-    // Compute slope signal: (bid_depth - ask_depth) / (bid_depth + ask_depth)
-    // Returns value in [-1, 1]. Positive = more buying pressure, shift mid up
-    double calcSlope(uint32_t bid_depth, uint32_t ask_depth) const;
-
-    // Adjust mid price based on slope signal
-    // In a low-vol market small imbalances are informative — tilt toward pressure
-    Price adjustMid(Price raw_mid, double slope) const;
-
-    // Compute order qty based on depth signal — more depth = larger size
-    uint32_t calcQty(uint32_t total_depth) const;
-
-    // Compute edge (half-spread) — widens slightly when position is skewed
+    Price    calcWeightedMid(const OrderBook& book) const;
+    Price    adjustMid(Price raw_mid, double slope) const;
     uint32_t calcEdge(int32_t position) const;
-
-    // Skew both bid and ask prices to lean against position
-    // Long position → lower both prices to encourage sells
     std::pair<Price, Price> applySkew(Price bid, Price ask, int32_t position) const;
+    void     postQuote(uint32_t symbol, Price bid, Price ask, uint32_t qty);
+    bool     isStale(Price our_price, Price market_price) const;
 
-    // Post a two-sided quote, cancelling any existing resting orders first
-    void postQuote(uint32_t symbol, Price bid, Price ask, uint32_t qty);
+    // ── Slop ──────────────────────────────────────────────────────────────────
 
-    // Returns true if our resting quote has drifted too far from current market
-    bool isStale(Price our_price, Price market_price) const;
+    // Fire two noise orders (one per side) placed randomly 1–3 ticks outside
+    // the real quotes. Fire-and-forget — not tracked, never cancelled by us.
+    // Called automatically by postQuote when slop_enabled is true.
+    void postSlop(uint32_t symbol, Price real_bid, Price real_ask);
+
+    // Draw a random uint32_t in [lo, hi] inclusive
+    uint32_t randRange(uint32_t lo, uint32_t hi) const;
 };
 
 #endif // STRATEGY_HPP
