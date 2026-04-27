@@ -63,9 +63,28 @@ OBJS := \
 
 BIN := $(BUILD_DIR)/trading_system
 
-.PHONY: all clean run run_live run_snapshot help
+CLOSE_OBJS := \
+	$(BUILD_DIR)/close_positions.o \
+	$(BUILD_DIR)/oe_client.o \
+	$(BUILD_DIR)/network.o \
+	$(BUILD_DIR)/data_handler.o \
+	$(BUILD_DIR)/orderBook.o \
+	$(BUILD_DIR)/dgram.o \
+	$(BUILD_DIR)/plo.o
+
+CLOSE_BIN := $(BUILD_DIR)/close_positions
+
+.PHONY: all clean run run_live run_snapshot closepositions run_closepositions help
 
 all: $(BIN)
+
+closepositions: $(CLOSE_BIN)
+
+$(CLOSE_BIN): $(CLOSE_OBJS) | $(BUILD_DIR)
+	$(CXX) $(CXXFLAGS) -o $@ $(CLOSE_OBJS) $(LDFLAGS)
+
+$(BUILD_DIR)/close_positions.o: $(MAIN_SRC_DIR)/close_positions.cpp | $(BUILD_DIR)
+	$(CXX) $(CXXFLAGS) $(INCLUDES) -c -o $@ $(MAIN_SRC_DIR)/close_positions.cpp
 
 $(BIN): $(OBJS) | $(BUILD_DIR)
 	$(CXX) $(CXXFLAGS) -o $@ $^ $(LDFLAGS)
@@ -175,11 +194,16 @@ run_live: $(BIN)
 run_snapshot: $(BIN)
 	./$(BIN) $(SNAPSHOT_MCAST_IP) $(SNAPSHOT_MCAST_PORT) $(LOCAL_INTERFACE)
 
+run_closepositions: $(CLOSE_BIN)
+	./$(CLOSE_BIN) $(LIVE_MCAST_IP) $(LIVE_MCAST_PORT) $(SNAPSHOT_MCAST_IP) $(SNAPSHOT_MCAST_PORT) $(LOCAL_INTERFACE)
+
 help:
 	@echo "Targets:"
-	@echo "  all          - Build trading system"
-	@echo "  clean        - Remove build artifacts"
-	@echo "  run          - Run with both feeds"
-	@echo "  run_live     - Run with live feed only"
-	@echo "  run_snapshot - Run with snapshot feed only"
-	@echo "  help         - Show this help"
+	@echo "  all                - Build trading system"
+	@echo "  closepositions     - Build close_positions utility"
+	@echo "  clean              - Remove build artifacts"
+	@echo "  run                - Run trading system with both feeds"
+	@echo "  run_live           - Run with live feed only"
+	@echo "  run_snapshot       - Run with snapshot feed only"
+	@echo "  run_closepositions - Run close_positions utility"
+	@echo "  help               - Show this help"
