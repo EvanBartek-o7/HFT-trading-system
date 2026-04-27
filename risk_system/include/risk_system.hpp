@@ -54,6 +54,10 @@ public:
     // Shut down: cancel all orders then signal strategy shutdown
     void shutdown();
 
+    // Call before sending closing/flatten orders to prevent PNL-triggered
+    // emergency shutdown from disconnecting while fills are in flight.
+    void enter_closing_mode();
+
     // Returns true if an emergency shutdown has been triggered
     bool is_shutdown() const { return shutdown_triggered_; }
 

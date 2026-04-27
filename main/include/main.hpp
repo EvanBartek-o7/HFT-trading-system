@@ -13,6 +13,10 @@
 #include <cerrno>
 #include <thread>
 #include <chrono>
+#include <cstdio>
+#include <string>
+#include <vector>
+#include <algorithm>
 
 #include "network.hpp"
 #include "data_handler.hpp"
@@ -26,6 +30,7 @@
 
 void signalHandler(int);
 void displayOrderBook(const OrderBook& book, Symbol symbol);
+std::pair<int32_t, int32_t> fetchServerPositions();
 
 //class OrderBook;
 

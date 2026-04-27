@@ -76,6 +76,36 @@ private:
     std::streambuf* secondary_;
 };
 
+// Returns {gold_pos, blue_pos} from the server positions API, {0,0} on failure.
+std::pair<int32_t, int32_t> fetchServerPositions() {
+    FILE* fp = popen("curl -s --max-time 5 http://129.74.160.245:5000/positions/7", "r");
+    if (!fp) {
+        std::cerr << "[POSITIONS API] popen failed\n";
+        return {0, 0};
+    }
+
+    char buf[256];
+    std::string resp;
+    while (fgets(buf, sizeof(buf), fp)) resp += buf;
+    pclose(fp);
+
+    if (resp.empty()) {
+        std::cerr << "[POSITIONS API] Empty response\n";
+        return {0, 0};
+    }
+
+    auto parseField = [&](const std::string& key) -> int32_t {
+        size_t pos = resp.find('"' + key + '"');
+        if (pos == std::string::npos) return 0;
+        pos = resp.find(':', pos);
+        if (pos == std::string::npos) return 0;
+        try { return static_cast<int32_t>(std::stoi(resp.substr(pos + 1))); }
+        catch (...) { return 0; }
+    };
+
+    return {parseField("GOLD"), parseField("BLUE")};
+}
+
 const OrderBook* getBook(const MarketDataHandler& handler, Symbol symbol_id) {
     const auto& books = handler.getBooks();
     auto it = books.find(symbol_id);
@@ -376,24 +406,57 @@ int main(int argc, char* argv[]) {
             } 
         }
 
-        std::cout << std::endl << "Disconnecting sender from exchange..." << std::endl;
-        std::cout << "\nShutting down — cancelling all open orders...\n";
+        std::cout << std::endl << "Shutting down — cancelling all open orders...\n";
         riskCheckerGold.cancel_all_orders();
         riskCheckerBlue.cancel_all_orders();
 
-        auto flattenPosition = [&](PositionTracker& pos, ExposureTracker& exp, int symbol_id, const char* name) {
-            int32_t net = static_cast<int32_t>(pos.getPosition().raw());
-            if (net == 0) return;
+        // Prevent PNL-triggered emergency shutdown from disconnecting while
+        // closing orders are still in flight.
+        riskCheckerGold.enter_closing_mode();
+        riskCheckerBlue.enter_closing_mode();
 
-            // If long, sell to flatten; if short, buy to flatten
+        // Poll pending market-data packets to refresh the order books with the
+        // latest BBO before sending any flatten orders.
+        auto refreshBooks = [&](int max_iters = 200) {
+            for (int i = 0; i < max_iters; ++i) {
+                char buf[65536];
+                int fd = -1;
+                ssize_t bytes = netManager.poll(buf, sizeof(buf), fd);
+                if (bytes <= 0) break;
+                const md_header* hdr = reinterpret_cast<const md_header*>(buf);
+                if (hdr->magic_number == MAGIC_NUMBER && handler.isCaughtUp())
+                    handler.processLive(buf, bytes);
+            }
+        };
+
+        // Poll until all supplied order IDs reach a terminal state or 10s elapses.
+        auto waitForFills = [&](const std::vector<uint64_t>& oids) {
+            auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(10000);
+            while (std::chrono::steady_clock::now() < deadline) {
+                orderSender.poll();
+                bool all_done = std::all_of(oids.begin(), oids.end(), [&](uint64_t oid) {
+                    const TrackedOrder* o = orderSender.getOrder(oid);
+                    return !o || o->state == OrderState::FILLED
+                              || o->state == OrderState::CANCELLED
+                              || o->state == OrderState::REJECTED;
+                });
+                if (all_done) break;
+                std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            }
+        };
+
+        // Flatten this session's net position.
+        auto flattenPosition = [&](PositionTracker& pos, int symbol_id, const char* name) -> uint64_t {
+            int32_t net = static_cast<int32_t>(pos.getPosition().raw());
+            if (net == 0) return 0;
+
             SIDE side = (net > 0) ? SIDE::SELL : SIDE::BUY;
             uint32_t qty = static_cast<uint32_t>(std::abs(net));
 
-            // Use the best opposing price to guarantee a fill — cross the spread aggressively
             const OrderBook* book = getBook(handler, Symbol(symbol_id));
             if (!book) {
                 std::cerr << "[WARN] No book for " << name << ", cannot flatten\n";
-                return;
+                return 0;
             }
 
             auto [bid_qty, bid_price, ask_qty, ask_price] = book->getBestBidAsk();
@@ -401,31 +464,63 @@ int main(int argc, char* argv[]) {
 
             if (price == 0) {
                 std::cerr << "[WARN] No valid price for " << name << ", cannot flatten\n";
-                return;
+                return 0;
             }
 
             std::cout << "[FLATTEN] " << name << " sending " << (side == SIDE::SELL ? "SELL" : "BUY")
-                    << " qty=" << qty << " @ " << price << "\n";
+                      << " qty=" << qty << " @ " << price << "\n";
 
-            orderSender.sendNewOrder(
-                symbol_id,
-                (side == SIDE::SELL) ? SIDE::SELL : SIDE::BUY,
-                qty,
-                static_cast<int32_t>(price),
-                ORDER_FLAGS::NONE
-            );
+            return orderSender.sendNewOrder(symbol_id, side, qty, static_cast<int32_t>(price), ORDER_FLAGS::NONE);
         };
 
-        flattenPosition(positionGold, exposureGold, 1, "GOLD");
-        flattenPosition(positionBlue, exposureBlue, 2, "BLUE");
+        refreshBooks();
+        uint64_t oid_gold = flattenPosition(positionGold, 1, "GOLD");
+        uint64_t oid_blue = flattenPosition(positionBlue, 2, "BLUE");
 
-        // Give the exchange a moment to process cancels before we drop the connection
-        std::this_thread::sleep_for(std::chrono::milliseconds(200));
+        {
+            std::vector<uint64_t> oids;
+            if (oid_gold) oids.push_back(oid_gold);
+            if (oid_blue) oids.push_back(oid_blue);
+            waitForFills(oids);
+        }
 
-        // Drain fill confirmations
-        for (int i = 0; i < 100 && orderSender.isConnected(); ++i) {
-            orderSender.poll();
-            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        // Extra wait so the exchange reflects this session's fills before we query.
+        std::this_thread::sleep_for(std::chrono::milliseconds(500));
+
+        std::cout << "\n[POSITIONS API] Querying server for residual positions from other sessions...\n";
+        auto [serverGold, serverBlue] = fetchServerPositions();
+        std::cout << "[POSITIONS API] GOLD=" << serverGold << " BLUE=" << serverBlue << "\n";
+
+        if (serverGold != 0 || serverBlue != 0) {
+            auto flattenServer = [&](int32_t net, int symbol_id, const char* name) -> uint64_t {
+                if (net == 0) return 0;
+                SIDE side = (net > 0) ? SIDE::SELL : SIDE::BUY;
+                uint32_t qty = static_cast<uint32_t>(std::abs(net));
+                const OrderBook* book = getBook(handler, Symbol(symbol_id));
+                if (!book) {
+                    std::cerr << "[WARN] No book for " << name << ", cannot flatten server position\n";
+                    return 0;
+                }
+                auto [bid_qty, bid_price, ask_qty, ask_price] = book->getBestBidAsk();
+                uint32_t price = (side == SIDE::SELL) ? bid_price.raw() : ask_price.raw();
+                if (price == 0) {
+                    std::cerr << "[WARN] No valid price for " << name << ", cannot flatten server position\n";
+                    return 0;
+                }
+                std::cout << "[FLATTEN SERVER] " << name << " sending "
+                          << (side == SIDE::SELL ? "SELL" : "BUY")
+                          << " qty=" << qty << " @ " << price << "\n";
+                return orderSender.sendNewOrder(symbol_id, side, qty, static_cast<int32_t>(price), ORDER_FLAGS::NONE);
+            };
+
+            refreshBooks();
+            uint64_t soid_gold = flattenServer(serverGold, 1, "GOLD");
+            uint64_t soid_blue = flattenServer(serverBlue, 2, "BLUE");
+
+            std::vector<uint64_t> soids;
+            if (soid_gold) soids.push_back(soid_gold);
+            if (soid_blue) soids.push_back(soid_blue);
+            waitForFills(soids);
         }
 
         std::cout << "Disconnecting from exchange...\n";

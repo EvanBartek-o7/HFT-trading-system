@@ -306,6 +306,10 @@ void RiskSystem::cancel_all_orders() {
     oe_.cancel_all_orders();
 }
 
+void RiskSystem::enter_closing_mode() {
+    shutdown_triggered_ = true;
+}
+
 void RiskSystem::shutdown() {
     cancel_all_orders();
     strat_.shutdown();
