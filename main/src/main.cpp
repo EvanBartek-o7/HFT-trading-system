@@ -9,18 +9,18 @@ MMParams params {
 
     .max_position    = 8,
     .skew_threshold  = 3,
-    .skew_factor     = 1,    // was 2 — heavy skew pushes quotes outside the spread
+    .skew_factor     = 1,    
 
     .slope_factor    = 0.02,
     .slope_threshold = 0.2,
 
-    .min_edge        = 1,      // was 3 — must be inside the spread to capture it
-    .max_edge        = 5,      // was 10 — 10 ticks is never competitive
-    .stale_ticks     = 2,      // was 3 — re-quote quickly with tight min_edge
+    .min_edge        = 1,    
+    .max_edge        = 5,    
+    .stale_ticks     = 2,    
 
     .flatten_threshold = 6,
-    .flatten_hold_secs = 3,    // was 5 — 5s is too long; 1s reacts before adverse selection mounts
-    .flatten_qty       = 1,    // was 1 — peel off 3 units per aggressive order
+    .flatten_hold_secs = 3,  
+    .flatten_qty       = 1,  
 
     .slop_enabled    = false,
     .slop_min_ticks  = 1,
