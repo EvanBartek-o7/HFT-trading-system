@@ -58,8 +58,9 @@ static std::string rejectReasonStr(uint8_t r) {
 }
 
 // ── Constructor / Destructor ──────────────────────────────────────────────────
-OrderEntryClient::OrderEntryClient() {
-}
+OrderEntryClient::OrderEntryClient()
+    : rate_window_start_(std::chrono::steady_clock::now())
+{}
 
 OrderEntryClient::~OrderEntryClient() {
     disconnect();
@@ -235,10 +236,32 @@ void OrderEntryClient::disconnect() {
     }
 }
 
+// ── Outbound rate limiter ─────────────────────────────────────────────────────
+bool OrderEntryClient::checkRateLimit(const char* msg_type) {
+    auto now = std::chrono::steady_clock::now();
+    auto elapsed = std::chrono::duration_cast<std::chrono::seconds>(
+        now - rate_window_start_).count();
+    if (elapsed >= 1) {
+        std::cout << "[OE] msgs last second: " << msgs_this_second_ << "\n";
+        msgs_last_second_  = msgs_this_second_;
+        msgs_this_second_  = 0;
+        rate_window_start_ = now;
+    }
+    if (msgs_this_second_ >= max_msgs_per_second_) {
+        std::cerr << "[OE RATE LIMIT] dropping " << msg_type
+                  << " — " << msgs_this_second_ << " msgs already this second"
+                  << " (limit=" << max_msgs_per_second_ << ")\n";
+        return false;
+    }
+    ++msgs_this_second_;
+    return true;
+}
+
 // ── Order operations ──────────────────────────────────────────────────────────
 uint64_t OrderEntryClient::sendNewOrder(uint32_t symbol, SIDE side, uint32_t quantity,
                                         int32_t price, ORDER_FLAGS flags) {
     if (sock_ < 0) return 0;
+    if (!checkRateLimit("NEW_ORDER")) return 0;
 
     uint64_t oid = next_order_id_++;
 
@@ -309,6 +332,7 @@ bool OrderEntryClient::sendRawNewOrder(const new_order& msg) {
 
 bool OrderEntryClient::sendDeleteOrder(uint64_t order_id) {
     if (sock_ < 0) return false;
+    if (!checkRateLimit("DELETE_ORDER")) return false;
 
     delete_order msg{};
     msg.header   = makeRequestHeader(MSG_TYPE::DELETE_ORDER, sizeof(delete_order));
@@ -323,6 +347,7 @@ bool OrderEntryClient::sendDeleteOrder(uint64_t order_id) {
 bool OrderEntryClient::sendModifyOrder(uint64_t order_id, SIDE side,
                                        uint32_t quantity, int32_t price) {
     if (sock_ < 0) return false;
+    if (!checkRateLimit("MODIFY_ORDER")) return false;
 
     modify_order msg{};
     msg.header   = makeRequestHeader(MSG_TYPE::MODIFY_ORDER, sizeof(modify_order));

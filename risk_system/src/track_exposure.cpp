@@ -8,7 +8,7 @@ std::pair<uint32_t, uint32_t> ExposureTracker::sum_outstanding() const {
     uint32_t buy_qty  = 0;
     uint32_t sell_qty = 0;
     for (const auto& [id, order] : oe_.orders()) {
-        if (order.symbol != symbol_id_) continue;  // ← add this
+        if (order.symbol != symbol_id_) continue;
         if (order.state == OrderState::PENDING         ||
             order.state == OrderState::LIVE            ||
             order.state == OrderState::PARTIALLY_FILLED) {

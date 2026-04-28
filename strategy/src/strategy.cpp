@@ -188,10 +188,23 @@ void Strategy::postQuote(uint32_t symbol, Price bid, Price ask, uint32_t qty) {
 
     cancelQuotes(symbol);
 
-    uint64_t bid_id = oe_.sendNewOrder(symbol, SIDE::BUY,  qty, bid.raw());
-    uint64_t ask_id = oe_.sendNewOrder(symbol, SIDE::SELL, qty, ask.raw());
+    // Gate each side through the risk check. Store Price(0) for any side that
+    // was blocked so the staleness check forces a re-attempt next tick.
+    uint64_t bid_id     = 0;
+    uint64_t ask_id     = 0;
+    Price    stored_bid = Price(0);
+    Price    stored_ask = Price(0);
 
-    quotes_[symbol] = Quotes{bid_id, ask_id, bid, ask};
+    if (!order_gate_ || order_gate_(SIDE::BUY, qty, static_cast<int32_t>(bid.raw()))) {
+        bid_id     = oe_.sendNewOrder(symbol, SIDE::BUY, qty, bid.raw());
+        stored_bid = bid;
+    }
+    if (!order_gate_ || order_gate_(SIDE::SELL, qty, static_cast<int32_t>(ask.raw()))) {
+        ask_id     = oe_.sendNewOrder(symbol, SIDE::SELL, qty, ask.raw());
+        stored_ask = ask;
+    }
+
+    quotes_[symbol] = Quotes{bid_id, ask_id, stored_bid, stored_ask};
 
     std::cout << "[STRATEGY] Posted quote symbol=" << symbol
               << " bid=" << bid.raw() << " ask=" << ask.raw()
@@ -217,8 +230,10 @@ void Strategy::postSlop(uint32_t symbol, Price real_bid, Price real_ask) {
     uint32_t slop_bid_price = real_bid.raw() > bid_ticks ? real_bid.raw() - bid_ticks : 1;
     uint32_t slop_ask_price = real_ask.raw() + ask_ticks;
 
-    oe_.sendNewOrder(symbol, SIDE::BUY,  bid_qty, slop_bid_price);
-    oe_.sendNewOrder(symbol, SIDE::SELL, ask_qty, slop_ask_price);
+    if (!order_gate_ || order_gate_(SIDE::BUY,  bid_qty, static_cast<int32_t>(slop_bid_price)))
+        oe_.sendNewOrder(symbol, SIDE::BUY,  bid_qty, slop_bid_price);
+    if (!order_gate_ || order_gate_(SIDE::SELL, ask_qty, static_cast<int32_t>(slop_ask_price)))
+        oe_.sendNewOrder(symbol, SIDE::SELL, ask_qty, slop_ask_price);
 
     std::cout << "[SLOP] symbol=" << symbol
               << " bid=" << slop_bid_price << " (qty=" << bid_qty << ")"

@@ -3,26 +3,26 @@
 // Strategy Parameters
 MMParams params {
     .base_qty        = 1,
-    .max_qty         = 10,
+    .max_qty         = 4,
     .depth_levels    = 5,
     .min_book_qty    = 5,
 
     .max_position    = 10,
     .skew_threshold  = 3,
-    .skew_factor     = 1.5,
+    .skew_factor     = 2.0,
 
     .slope_factor    = 0.02,
     .slope_threshold = 0.2,
 
-    .min_edge        = 2,
+    .min_edge        = 3,
     .max_edge        = 10,
-    .stale_ticks     = 5,
+    .stale_ticks     = 3,
 
     .slop_enabled    = false,
     .slop_min_ticks  = 1,
-    .slop_max_ticks  = 3,
+    .slop_max_ticks  = 2,
     .slop_min_qty    = 1,
-    .slop_max_qty    = 5,
+    .slop_max_qty    = 2,
 };
 
 // Risk System
@@ -34,7 +34,7 @@ RiskLimits riskLimits {
     .max_price            = 10000,
     .max_price_bands      = 0.05,
     .max_position         = 10,
-    .max_orders_per_second = 10,
+    .max_orders_per_second = 100,
     .max_orders_per_seq   = 5,
     .max_unacked_orders   = 20,
     .shutdown_min_pnl     = -500,
@@ -256,11 +256,22 @@ int main(int argc, char* argv[]) {
         RiskSystem riskCheckerBlue(marketMakerBlue, orderSender, positionBlue, exposureBlue, riskLimits, pnlBlue);
 
         riskCheckerGold.wire_callbacks(1);
-        riskCheckerBlue.wire_callbacks(2);   
+        riskCheckerBlue.wire_callbacks(2);
+
+        // Route every outbound order through the risk system's position/exposure/
+        // rate checks before it reaches the exchange.
+        marketMakerGold.setOrderGate([&](SIDE side, uint32_t qty, int32_t price) {
+            return riskCheckerGold.check_order(side, qty, price);
+        });
+        marketMakerBlue.setOrderGate([&](SIDE side, uint32_t qty, int32_t price) {
+            return riskCheckerBlue.check_order(side, qty, price);
+        });
+
+        orderSender.setRateLimit(50);   // conservative start; tune after observing [OE] logs
 
         int orderTester = 0;
         if (!orderSender.connect()) {
-            throw std::runtime_error("Failed to connect order sender to exchange."); 
+            throw std::runtime_error("Failed to connect order sender to exchange.");
         }
         
         while (running) {

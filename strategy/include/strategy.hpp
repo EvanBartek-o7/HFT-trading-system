@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <random>
 #include <unordered_map>
+#include <functional>
 #include "types.hpp"
 #include "orderBook.hpp"
 #include "update_position.hpp"
@@ -72,6 +73,13 @@ public:
     void cancel_all_orders();
     void shutdown();
 
+    // Wire a risk gate — called before every outbound order.
+    // Signature: (side, qty, price) -> bool (true = allowed).
+    // If unset, all orders pass through unchecked.
+    void setOrderGate(std::function<bool(SIDE, uint32_t, int32_t)> gate) {
+        order_gate_ = std::move(gate);
+    }
+
     // ── Public helpers — callers use these to drive on_market_update ──────────
 
     // Sample `depth_levels` levels of the book and return total qty on each side
@@ -90,6 +98,7 @@ private:
     ExposureTracker&  exposure_;
     MMParams          params_;
     bool              shutdown_;
+    std::function<bool(SIDE, uint32_t, int32_t)> order_gate_;
 
     mutable std::mt19937 rng_;  // seeded once in constructor, used for slop randomisation
 

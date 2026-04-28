@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <map>
 #include <vector>
+#include <chrono>
 
 // Pull non-conflicting oe types into the global namespace so callers don't
 // need the oe:: prefix. Conflicting names (new_order, delete_order,
@@ -124,6 +125,12 @@ public:
     // ── Callbacks ─────────────────────────────────────────────────────────────
     OECallbacks callbacks;
 
+    // ── Outbound rate limiting ─────────────────────────────────────────────────
+    // Counts new + cancel + modify combined against a 1-second rolling window.
+    // Default is conservative; call setRateLimit() to tune once logs show the
+    // actual throughput.
+    void setRateLimit(uint32_t msgs_per_sec) { max_msgs_per_second_ = msgs_per_sec; }
+
 private:
     int      sock_          = -1;
     uint64_t session_id_    = 0;
@@ -140,9 +147,20 @@ private:
     std::vector<uint8_t> recv_buf_;
     size_t               recv_buf_pos_ = 0;
 
+    // Rate-limit state
+    uint32_t max_msgs_per_second_ = 50;
+    uint32_t msgs_this_second_    = 0;
+    uint32_t msgs_last_second_    = 0;
+    std::chrono::steady_clock::time_point rate_window_start_;
+
     // Low-level I/O helpers
     bool sendAll(const void* buf, size_t len);
     bool recvExact(void* buf, size_t len);
+
+    // Returns true if the message is within the rate limit; logs and returns
+    // false if it would exceed it. Rolls the window and prints the previous
+    // second's count when a new second begins.
+    bool checkRateLimit(const char* msg_type);
 
     oe_request_header makeRequestHeader(oe::MSG_TYPE type, uint16_t msg_len);
 

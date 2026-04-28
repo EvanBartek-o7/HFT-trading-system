@@ -77,8 +77,6 @@ void RiskSystem::update_market(int32_t best_bid, int32_t best_ask) {
 // ── Order validation ──────────────────────────────────────────────────────────
 
 bool RiskSystem::check_order(SIDE side, uint32_t qty, int32_t price) {
-    auto [outstanding_buy, outstanding_sell] = exposure_.sum_outstanding(); 
-
     // (6) Reject everything once an emergency shutdown has been triggered
     if (shutdown_triggered_) {
         std::cerr << "[RISK] REJECT: system is shut down\n";
