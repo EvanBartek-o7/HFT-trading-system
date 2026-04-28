@@ -9,14 +9,15 @@ MMParams params {
 
     .max_position    = 8,
     .skew_threshold  = 3,
-    .skew_factor     = 1,    
+    .skew_factor     = 1,
 
     .slope_factor    = 0.02,
     .slope_threshold = 0.2,
 
-    .min_edge        = 1,    
-    .max_edge        = 5,    
-    .stale_ticks     = 2,    
+    .tick_size       = 5,    // exchange minimum price increment — confirmed from INVALID_PRICE rejects
+    .min_edge        = 5,    // 1 tick half-spread (was 1 raw unit — always INVALID_PRICE)
+    .max_edge        = 25,   // 5 ticks max half-spread
+    .stale_ticks     = 5,    // 1 tick staleness tolerance (sub-tick moves are meaningless)    
 
     .flatten_threshold = 6,
     .flatten_hold_secs = 3,  
@@ -329,7 +330,7 @@ int main(int argc, char* argv[]) {
             symbols.emplace(sym, std::move(ctx));
         }
 
-        orderSender.setRateLimit(50);   // conservative start; tune after observing [OE] logs
+        orderSender.setRateLimit(500);  // 50 was saturated (7000+ drops/run); exchange handles much more
 
         int orderTester = 0;
         if (!orderSender.connect()) {

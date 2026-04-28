@@ -35,6 +35,7 @@ struct MMParams {
     double   slope_threshold;   // Minimum imbalance ratio to act on (e.g. 0.2 = 20% imbalance)
 
     // Spread
+    uint32_t tick_size;         // Exchange minimum price increment — all prices rounded to this
     uint32_t min_edge;          // Minimum half-spread in ticks (never quote tighter than this)
     uint32_t max_edge;          // Maximum half-spread in ticks
     uint32_t stale_ticks;       // Requote if our price drifts more than this from market

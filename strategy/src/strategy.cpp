@@ -202,6 +202,13 @@ std::pair<Price, Price> Strategy::applySkew(Price bid, Price ask, int32_t pos) c
 // ── Quote posting ─────────────────────────────────────────────────────────────
 
 void Strategy::postQuote(uint32_t symbol, Price bid, Price ask, uint32_t qty) {
+    // Round bid DOWN and ask UP to the nearest valid tick so the exchange accepts them.
+    if (params_.tick_size > 1) {
+        uint32_t t = params_.tick_size;
+        bid = Price((bid.raw() / t) * t);
+        ask = Price(((ask.raw() + t - 1) / t) * t);
+    }
+
     // Ensure we're not crossing the spread or posting invalid prices
     if (bid.raw() == 0 || ask.raw() == 0 || bid.raw() >= ask.raw()) {
         std::cerr << "[STRATEGY] Invalid quote prices bid=" << bid.raw()
