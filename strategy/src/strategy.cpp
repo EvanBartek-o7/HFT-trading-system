@@ -181,10 +181,19 @@ std::pair<Price, Price> Strategy::applySkew(Price bid, Price ask, int32_t pos) c
 void Strategy::postQuote(uint32_t symbol, Price bid, Price ask, uint32_t qty) {
     // Ensure we're not crossing the spread or posting invalid prices
     if (bid.raw() == 0 || ask.raw() == 0 || bid.raw() >= ask.raw()) {
-        std::cerr << "[STRATEGY] Invalid quote prices bid=" << bid.raw() 
+        std::cerr << "[STRATEGY] Invalid quote prices bid=" << bid.raw()
                   << " ask=" << ask.raw() << ", skipping\n";
         return;
     }
+
+    // Clamp each side's qty to remaining exposure/position headroom
+    uint32_t bid_qty = qty;
+    uint32_t ask_qty = qty;
+    if (qty_cap_) {
+        bid_qty = std::min(qty, qty_cap_(SIDE::BUY));
+        ask_qty = std::min(qty, qty_cap_(SIDE::SELL));
+    }
+    if (bid_qty == 0 && ask_qty == 0) return;  // no headroom on either side
 
     cancelQuotes(symbol);
 
@@ -195,12 +204,12 @@ void Strategy::postQuote(uint32_t symbol, Price bid, Price ask, uint32_t qty) {
     Price    stored_bid = Price(0);
     Price    stored_ask = Price(0);
 
-    if (!order_gate_ || order_gate_(SIDE::BUY, qty, static_cast<int32_t>(bid.raw()))) {
-        bid_id     = oe_.sendNewOrder(symbol, SIDE::BUY, qty, bid.raw());
+    if (bid_qty > 0 && (!order_gate_ || order_gate_(SIDE::BUY, bid_qty, static_cast<int32_t>(bid.raw())))) {
+        bid_id     = oe_.sendNewOrder(symbol, SIDE::BUY, bid_qty, bid.raw());
         stored_bid = bid;
     }
-    if (!order_gate_ || order_gate_(SIDE::SELL, qty, static_cast<int32_t>(ask.raw()))) {
-        ask_id     = oe_.sendNewOrder(symbol, SIDE::SELL, qty, ask.raw());
+    if (ask_qty > 0 && (!order_gate_ || order_gate_(SIDE::SELL, ask_qty, static_cast<int32_t>(ask.raw())))) {
+        ask_id     = oe_.sendNewOrder(symbol, SIDE::SELL, ask_qty, ask.raw());
         stored_ask = ask;
     }
 
@@ -208,7 +217,7 @@ void Strategy::postQuote(uint32_t symbol, Price bid, Price ask, uint32_t qty) {
 
     std::cout << "[STRATEGY] Posted quote symbol=" << symbol
               << " bid=" << bid.raw() << " ask=" << ask.raw()
-              << " qty=" << qty << "\n";
+              << " bid_qty=" << bid_qty << " ask_qty=" << ask_qty << "\n";
 
     // Fire noise orders alongside every real quote
     if (params_.slop_enabled) {

@@ -3,7 +3,7 @@
 // Strategy Parameters
 MMParams params {
     .base_qty        = 1,
-    .max_qty         = 4,
+    .max_qty         = 3,
     .depth_levels    = 5,
     .min_book_qty    = 5,
 
@@ -265,6 +265,13 @@ int main(int argc, char* argv[]) {
         });
         marketMakerBlue.setOrderGate([&](SIDE side, uint32_t qty, int32_t price) {
             return riskCheckerBlue.check_order(side, qty, price);
+        });
+
+        marketMakerGold.setQtyCap([&](SIDE side) {
+            return riskCheckerGold.qty_headroom(side);
+        });
+        marketMakerBlue.setQtyCap([&](SIDE side) {
+            return riskCheckerBlue.qty_headroom(side);
         });
 
         orderSender.setRateLimit(50);   // conservative start; tune after observing [OE] logs

@@ -80,6 +80,12 @@ public:
         order_gate_ = std::move(gate);
     }
 
+    // Wire a qty cap — called in postQuote to clamp order size to remaining headroom.
+    // Signature: (side) -> max_qty. If unset, no clamping is applied.
+    void setQtyCap(std::function<uint32_t(SIDE)> cap) {
+        qty_cap_ = std::move(cap);
+    }
+
     // ── Public helpers — callers use these to drive on_market_update ──────────
 
     // Sample `depth_levels` levels of the book and return total qty on each side
@@ -99,6 +105,7 @@ private:
     MMParams          params_;
     bool              shutdown_;
     std::function<bool(SIDE, uint32_t, int32_t)> order_gate_;
+    std::function<uint32_t(SIDE)>                qty_cap_;
 
     mutable std::mt19937 rng_;  // seeded once in constructor, used for slop randomisation
 

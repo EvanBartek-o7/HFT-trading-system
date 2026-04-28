@@ -61,6 +61,10 @@ public:
     // Returns true if an emergency shutdown has been triggered
     bool is_shutdown() const { return shutdown_triggered_; }
 
+    // Returns the maximum qty that would pass exposure + position checks for this side.
+    // Does NOT increment any rate-limit or seq counters.
+    uint32_t qty_headroom(SIDE side) const;
+
     // Accessors for monitoring
     ExposureTracker& get_exposure_tracker() { return exposure_; }
 

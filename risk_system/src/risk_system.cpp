@@ -128,10 +128,10 @@ bool RiskSystem::check_order(SIDE side, uint32_t qty, int32_t price) {
             return false;
         }
     } else {
-        int64_t projected = exposure_.get_sell_exposure() + (int64_t)qty;
-        if (projected > limits_.max_exposure) {
+        int64_t projected = exposure_.get_sell_exposure() - (int64_t)qty;
+        if (projected < -static_cast<int64_t>(limits_.max_exposure)) {
             std::cerr << "[RISK] REJECT (c): projected sell exposure=" << projected
-                      << " exceeds max_exposure=" << limits_.max_exposure << "\n";
+                      << " below min_exposure=" << -static_cast<int64_t>(limits_.max_exposure) << "\n";
             return false;
         }
     }
@@ -240,6 +240,42 @@ bool RiskSystem::check_order(SIDE side, uint32_t qty, int32_t price) {
     }
 
     return true;
+}
+
+// ── Headroom query ────────────────────────────────────────────────────────────
+
+uint32_t RiskSystem::qty_headroom(SIDE side) const {
+    int64_t max_exp = static_cast<int64_t>(limits_.max_exposure);
+    int32_t max_pos = limits_.max_position;
+
+    int64_t h = static_cast<int64_t>(limits_.max_order_qty);  // ceiling from (a)
+
+    if (side == SIDE::BUY) {
+        // (c) how many more buys before exceeding long exposure limit
+        int64_t c = max_exp - exposure_.get_buy_exposure();
+        // (e) how many more buys before exceeding long position limit
+        int32_t pos     = static_cast<int32_t>(pos_.getPosition().raw());
+        int32_t out_buy = static_cast<int32_t>(exposure_.get_outstanding_buy_qty());
+        int64_t e = static_cast<int64_t>(max_pos) - pos - out_buy;
+        // (b) how many more outstanding buy orders are allowed
+        int64_t b = static_cast<int64_t>(limits_.max_qty_per_side)
+                  - static_cast<int64_t>(exposure_.get_outstanding_buy_qty());
+        h = std::min({h, c, e, b});
+    } else {
+        // (c) corrected: how far from the short exposure limit
+        //     qty <= get_sell_exposure() + max_exposure
+        int64_t c = exposure_.get_sell_exposure() + max_exp;
+        // (e) corrected: how far from the short position limit
+        int32_t pos      = static_cast<int32_t>(pos_.getPosition().raw());
+        int32_t out_sell = static_cast<int32_t>(exposure_.get_outstanding_sell_qty());
+        int64_t e = static_cast<int64_t>(pos) - out_sell + max_pos;
+        // (b) how many more outstanding sell orders are allowed
+        int64_t b = static_cast<int64_t>(limits_.max_qty_per_side)
+                  - static_cast<int64_t>(exposure_.get_outstanding_sell_qty());
+        h = std::min({h, c, e, b});
+    }
+
+    return h > 0 ? static_cast<uint32_t>(h) : 0;
 }
 
 // ── Modify validation ─────────────────────────────────────────────────────────
