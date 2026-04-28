@@ -3,26 +3,26 @@
 // Strategy Parameters
 MMParams params {
     .base_qty        = 1,
-    .max_qty         = 3,
+    .max_qty         = 4,
     .depth_levels    = 5,
     .min_book_qty    = 5,
 
-    .max_position    = 10,
+    .max_position    = 8,
     .skew_threshold  = 3,
-    .skew_factor     = 2.5,
+    .skew_factor     = 1.5,
 
     .slope_factor    = 0.02,
-    .slope_threshold = 0.2,
+    .slope_threshold = 0.1,
 
     .min_edge        = 3,
     .max_edge        = 10,
     .stale_ticks     = 3,
 
-    .flatten_threshold = 6,    // start hold timer when |pos| reaches this
-    .flatten_hold_secs = 1,   // seconds stuck at threshold before crossing the spread
-    .flatten_qty       = 3,    // units to peel off per aggressive order
+    .flatten_threshold = 8,    // start hold timer when |pos| reaches this
+    .flatten_hold_secs = 5,   // seconds stuck at threshold before crossing the spread
+    .flatten_qty       = 1,    // units to peel off per aggressive order
 
-    .slop_enabled    = false,
+    .slop_enabled    = true,
     .slop_min_ticks  = 1,
     .slop_max_ticks  = 2,
     .slop_min_qty    = 1,

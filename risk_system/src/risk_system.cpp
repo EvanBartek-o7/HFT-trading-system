@@ -36,6 +36,28 @@ void RiskSystem::wire_callbacks(uint32_t symbol_id) {
             pnl_.on_fill(side, qty, price);
             // No exposure_.on_fill() needed — sum_outstanding() re-derives from order state
             check_shutdown_conditions();
+
+            // If this fill pushed position to the limit, cancel every outstanding order
+            // on the dangerous side before any of them can also fill and overshoot.
+            int32_t new_pos = static_cast<int32_t>(pos_.getPosition().raw());
+            SIDE dangerous = (new_pos >= static_cast<int32_t>(limits_.max_position)) ? SIDE::BUY
+                           : (new_pos <= -static_cast<int32_t>(limits_.max_position)) ? SIDE::SELL
+                           : static_cast<SIDE>(-1);
+            if (static_cast<int>(dangerous) != -1) {
+                std::vector<uint64_t> to_cancel;
+                for (const auto& [oid, o] : oe_.orders()) {
+                    if (o.symbol == symbol_id_ && o.side == dangerous &&
+                        (o.state == OrderState::PENDING ||
+                         o.state == OrderState::LIVE    ||
+                         o.state == OrderState::PARTIALLY_FILLED))
+                        to_cancel.push_back(oid);
+                }
+                for (uint64_t oid : to_cancel) {
+                    std::cerr << "[RISK] Cancelling order=" << oid
+                              << " (pos=" << new_pos << " at limit)\n";
+                    oe_.sendDeleteOrder(oid);
+                }
+            }
         }
     };
 
@@ -102,37 +124,47 @@ bool RiskSystem::check_order(SIDE side, uint32_t qty, int32_t price) {
         return false;
     }
 
+    // Flattening orders reduce position risk — skip exposure/qty-headroom checks (b), (c), (e)
+    // for them so that piled-up unacked cancels can't block risk-reducing sells/buys.
+    int32_t cur_pos = static_cast<int32_t>(pos_.getPosition().raw());
+    bool flattening = (side == SIDE::SELL && cur_pos > 0) ||
+                      (side == SIDE::BUY  && cur_pos < 0);
+
     // (b) Max outstanding qty per side
-    if (side == SIDE::BUY) {
-        uint64_t projected = (uint64_t)exposure_.get_outstanding_buy_qty() + qty;
-        if (projected > limits_.max_qty_per_side) {
-            std::cerr << "[RISK] REJECT (b): projected outstanding buy qty=" << projected
-                      << " exceeds max_qty_per_side=" << limits_.max_qty_per_side << "\n";
-            return false;
-        }
-    } else {
-        uint64_t projected = (uint64_t)exposure_.get_outstanding_sell_qty() + qty;
-        if (projected > limits_.max_qty_per_side) {
-            std::cerr << "[RISK] REJECT (b): projected outstanding sell qty=" << projected
-                      << " exceeds max_qty_per_side=" << limits_.max_qty_per_side << "\n";
-            return false;
+    if (!flattening) {
+        if (side == SIDE::BUY) {
+            uint64_t projected = (uint64_t)exposure_.get_outstanding_buy_qty() + qty;
+            if (projected > limits_.max_qty_per_side) {
+                std::cerr << "[RISK] REJECT (b): projected outstanding buy qty=" << projected
+                          << " exceeds max_qty_per_side=" << limits_.max_qty_per_side << "\n";
+                return false;
+            }
+        } else {
+            uint64_t projected = (uint64_t)exposure_.get_outstanding_sell_qty() + qty;
+            if (projected > limits_.max_qty_per_side) {
+                std::cerr << "[RISK] REJECT (b): projected outstanding sell qty=" << projected
+                          << " exceeds max_qty_per_side=" << limits_.max_qty_per_side << "\n";
+                return false;
+            }
         }
     }
 
     // (c) Max exposure per side
-    if (side == SIDE::BUY) {
-        int64_t projected = exposure_.get_buy_exposure() + (int64_t)qty;
-        if (projected > limits_.max_exposure) {
-            std::cerr << "[RISK] REJECT (c): projected buy exposure=" << projected
-                      << " exceeds max_exposure=" << limits_.max_exposure << "\n";
-            return false;
-        }
-    } else {
-        int64_t projected = exposure_.get_sell_exposure() - (int64_t)qty;
-        if (projected < -static_cast<int64_t>(limits_.max_exposure)) {
-            std::cerr << "[RISK] REJECT (c): projected sell exposure=" << projected
-                      << " below min_exposure=" << -static_cast<int64_t>(limits_.max_exposure) << "\n";
-            return false;
+    if (!flattening) {
+        if (side == SIDE::BUY) {
+            int64_t projected = exposure_.get_buy_exposure() + (int64_t)qty;
+            if (projected > limits_.max_exposure) {
+                std::cerr << "[RISK] REJECT (c): projected buy exposure=" << projected
+                          << " exceeds max_exposure=" << limits_.max_exposure << "\n";
+                return false;
+            }
+        } else {
+            int64_t projected = exposure_.get_sell_exposure() - (int64_t)qty;
+            if (projected < -static_cast<int64_t>(limits_.max_exposure)) {
+                std::cerr << "[RISK] REJECT (c): projected sell exposure=" << projected
+                          << " below min_exposure=" << -static_cast<int64_t>(limits_.max_exposure) << "\n";
+                return false;
+            }
         }
     }
 
@@ -172,29 +204,46 @@ bool RiskSystem::check_order(SIDE side, uint32_t qty, int32_t price) {
         }
     }
 
-    // (e) Position at limit — reject orders that would increase |position|
+    // (e) Position at limit.
+    //     Non-flattening orders: project using cur_pos + outstanding + qty to account for
+    //     all live orders that could fill.
+    //     Flattening orders: project using cur_pos ± qty only — outstanding orders on this
+    //     side are mostly cancel-pending and would falsely block legitimate risk reduction.
+    //     Both paths guard against overshooting the far limit.
     {
-        int32_t pos = static_cast<int32_t>(pos_.getPosition().raw());
         auto [outstanding_buy, outstanding_sell] = exposure_.sum_outstanding();
 
         if (side == SIDE::BUY) {
-            int32_t projected = pos + static_cast<int32_t>(outstanding_buy)
-                                    + static_cast<int32_t>(qty);
+            int32_t projected = flattening
+                ? cur_pos + static_cast<int32_t>(qty)
+                : cur_pos + static_cast<int32_t>(outstanding_buy) + static_cast<int32_t>(qty);
             if (projected > static_cast<int32_t>(limits_.max_position)) {
                 std::cerr << "[RISK] REJECT (e): projected long=" << projected
                         << " exceeds max=" << limits_.max_position << "\n";
                 return false;
             }
-            // Always allow buys if we're short (flattening)
         } else {
-            int32_t projected = pos - static_cast<int32_t>(outstanding_sell)
-                                    - static_cast<int32_t>(qty);
+            int32_t projected = flattening
+                ? cur_pos - static_cast<int32_t>(qty)
+                : cur_pos - static_cast<int32_t>(outstanding_sell) - static_cast<int32_t>(qty);
             if (projected < -static_cast<int32_t>(limits_.max_position)) {
                 std::cerr << "[RISK] REJECT (e): projected short=" << projected
                         << " exceeds max short=" << -static_cast<int32_t>(limits_.max_position) << "\n";
                 return false;
             }
-            // Always allow sells if we're long (flattening)
+        }
+    }
+
+    // Absolute hard cap — no order may push |position| past shutdown_max_position,
+    // regardless of any other logic.  Catches overshoot in both directions.
+    {
+        int32_t projected = (side == SIDE::BUY)
+            ? cur_pos + static_cast<int32_t>(qty)
+            : cur_pos - static_cast<int32_t>(qty);
+        if (std::abs(projected) > static_cast<int32_t>(limits_.shutdown_max_position)) {
+            std::cerr << "[RISK] REJECT (hard cap): projected pos=" << projected
+                      << " exceeds shutdown_max=" << limits_.shutdown_max_position << "\n";
+            return false;
         }
     }
 
@@ -245,8 +294,23 @@ bool RiskSystem::check_order(SIDE side, uint32_t qty, int32_t price) {
 // ── Headroom query ────────────────────────────────────────────────────────────
 
 uint32_t RiskSystem::qty_headroom(SIDE side) const {
+    int32_t pos     = static_cast<int32_t>(pos_.getPosition().raw());
     int64_t max_exp = static_cast<int64_t>(limits_.max_exposure);
     int32_t max_pos = limits_.max_position;
+
+    // Flattening: bypass (b) and (c), but still enforce (e) using cur_pos only
+    // (ignoring outstanding cancel-pending orders) and the absolute hard cap.
+    bool flattening = (side == SIDE::SELL && pos > 0) ||
+                      (side == SIDE::BUY  && pos < 0);
+    if (flattening) {
+        int64_t e = (side == SIDE::SELL)
+            ? static_cast<int64_t>(pos) + static_cast<int64_t>(max_pos)        // qty <= pos + max_pos
+            : static_cast<int64_t>(max_pos) - static_cast<int64_t>(pos);       // qty <= max_pos - pos (pos<0)
+        int64_t hard = static_cast<int64_t>(limits_.shutdown_max_position)
+                       - std::abs(static_cast<int64_t>(pos));                   // distance to hard cap
+        int64_t h = std::min({static_cast<int64_t>(limits_.max_order_qty), e, hard});
+        return h > 0 ? static_cast<uint32_t>(h) : 0;
+    }
 
     int64_t h = static_cast<int64_t>(limits_.max_order_qty);  // ceiling from (a)
 
@@ -254,7 +318,6 @@ uint32_t RiskSystem::qty_headroom(SIDE side) const {
         // (c) how many more buys before exceeding long exposure limit
         int64_t c = max_exp - exposure_.get_buy_exposure();
         // (e) how many more buys before exceeding long position limit
-        int32_t pos     = static_cast<int32_t>(pos_.getPosition().raw());
         int32_t out_buy = static_cast<int32_t>(exposure_.get_outstanding_buy_qty());
         int64_t e = static_cast<int64_t>(max_pos) - pos - out_buy;
         // (b) how many more outstanding buy orders are allowed
@@ -263,10 +326,8 @@ uint32_t RiskSystem::qty_headroom(SIDE side) const {
         h = std::min({h, c, e, b});
     } else {
         // (c) corrected: how far from the short exposure limit
-        //     qty <= get_sell_exposure() + max_exposure
         int64_t c = exposure_.get_sell_exposure() + max_exp;
         // (e) corrected: how far from the short position limit
-        int32_t pos      = static_cast<int32_t>(pos_.getPosition().raw());
         int32_t out_sell = static_cast<int32_t>(exposure_.get_outstanding_sell_qty());
         int64_t e = static_cast<int64_t>(pos) - out_sell + max_pos;
         // (b) how many more outstanding sell orders are allowed
