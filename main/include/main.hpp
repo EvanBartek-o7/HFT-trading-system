@@ -3,6 +3,8 @@
 #define MAIN_HPP
 
 #include <unordered_map>
+#include <map>
+#include <memory>
 #include <cstdint>
 #include <iostream>
 #include <iomanip>
@@ -28,9 +30,21 @@
 #include "evaluation.hpp"
 #include "strategy.hpp"
 
+struct SymbolInfo {
+    uint32_t    id;
+    std::string ticker;
+};
+
 void signalHandler(int);
 void displayOrderBook(const OrderBook& book, Symbol symbol);
-std::pair<int32_t, int32_t> fetchServerPositions();
+
+// Fetch the exchange's symbol list. Returns id+ticker for each non-ETF symbol.
+// Falls back to an empty vector on failure (caller should handle).
+std::vector<SymbolInfo> fetchSymbols();
+
+// Fetch server-side net positions for all known symbols (keyed by symbol id).
+// Only symbols with a non-zero position are included in the returned map.
+std::map<uint32_t, int32_t> fetchServerPositions(const std::vector<SymbolInfo>& syms);
 
 //class OrderBook;
 
