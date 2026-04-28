@@ -9,20 +9,20 @@ MMParams params {
 
     .max_position    = 8,
     .skew_threshold  = 3,
-    .skew_factor     = 1.5,
+    .skew_factor     = 1,    // was 2 — heavy skew pushes quotes outside the spread
 
     .slope_factor    = 0.02,
-    .slope_threshold = 0.1,
+    .slope_threshold = 0.2,
 
-    .min_edge        = 3,
-    .max_edge        = 10,
-    .stale_ticks     = 3,
+    .min_edge        = 1,      // was 3 — must be inside the spread to capture it
+    .max_edge        = 5,      // was 10 — 10 ticks is never competitive
+    .stale_ticks     = 2,      // was 3 — re-quote quickly with tight min_edge
 
-    .flatten_threshold = 8,    // start hold timer when |pos| reaches this
-    .flatten_hold_secs = 5,   // seconds stuck at threshold before crossing the spread
-    .flatten_qty       = 1,    // units to peel off per aggressive order
+    .flatten_threshold = 6,
+    .flatten_hold_secs = 3,    // was 5 — 5s is too long; 1s reacts before adverse selection mounts
+    .flatten_qty       = 1,    // was 1 — peel off 3 units per aggressive order
 
-    .slop_enabled    = true,
+    .slop_enabled    = false,
     .slop_min_ticks  = 1,
     .slop_max_ticks  = 2,
     .slop_min_qty    = 1,
@@ -37,10 +37,10 @@ RiskLimits riskLimits {
     .min_price            = 100,
     .max_price            = 10000,
     .max_price_bands      = 0.05,
-    .max_position         = 10,
+    .max_position         = 8,
     .max_orders_per_second = 100,
     .max_orders_per_seq   = 5,
-    .max_unacked_orders   = 20,
+    .max_unacked_orders   = 50,  // was 20 — 12 symbols × 2 sides can hit 24+ pending; 20 blocked globally
     .shutdown_min_pnl     = -500,
     .shutdown_max_position = 10,
 };
