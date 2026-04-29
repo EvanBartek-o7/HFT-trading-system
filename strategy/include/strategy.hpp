@@ -8,6 +8,7 @@
 #include <random>
 #include <unordered_map>
 #include <functional>
+#include <chrono>
 #include "types.hpp"
 #include "orderBook.hpp"
 #include "update_position.hpp"
@@ -37,6 +38,14 @@ struct MMParams {
     uint32_t min_edge;          // Minimum half-spread in ticks (never quote tighter than this)
     uint32_t max_edge;          // Maximum half-spread in ticks
     uint32_t stale_ticks;       // Requote if our price drifts more than this from market
+
+    // Aggressive flatten — when |position| >= flatten_threshold for flatten_hold_secs
+    // consecutive seconds, the flattening side posts flatten_qty units at the current
+    // BBO (guaranteed fill) instead of waiting passively for the market to come back.
+    // Set flatten_threshold=0 to disable entirely.
+    uint32_t flatten_threshold;   // |pos| at which the hold timer starts
+    uint32_t flatten_hold_secs;   // seconds to wait before going aggressive (0 = instant)
+    uint32_t flatten_qty;         // units per aggressive order (0 = use normal qty)
 
     // Slop — randomised noise orders placed just outside real quotes to obscure strategy
     bool     slop_enabled;      // Master switch
@@ -116,6 +125,10 @@ private:
         Price    ask_price{0};
     };
     std::unordered_map<uint32_t, Quotes> quotes_;
+
+    // Per-symbol: when did |position| first reach flatten_threshold?
+    // Cleared as soon as position drops back below the threshold.
+    std::unordered_map<uint32_t, std::chrono::steady_clock::time_point> flatten_since_;
 
     // ── Internal pricing helpers ──────────────────────────────────────────────
 

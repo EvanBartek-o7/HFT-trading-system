@@ -9,7 +9,7 @@ MMParams params {
 
     .max_position    = 10,
     .skew_threshold  = 3,
-    .skew_factor     = 2.0,
+    .skew_factor     = 2.5,
 
     .slope_factor    = 0.02,
     .slope_threshold = 0.2,
@@ -17,6 +17,10 @@ MMParams params {
     .min_edge        = 3,
     .max_edge        = 10,
     .stale_ticks     = 3,
+
+    .flatten_threshold = 6,    // start hold timer when |pos| reaches this
+    .flatten_hold_secs = 1,   // seconds stuck at threshold before crossing the spread
+    .flatten_qty       = 3,    // units to peel off per aggressive order
 
     .slop_enabled    = false,
     .slop_min_ticks  = 1,
@@ -76,34 +80,77 @@ private:
     std::streambuf* secondary_;
 };
 
-// Returns {gold_pos, blue_pos} from the server positions API, {0,0} on failure.
-std::pair<int32_t, int32_t> fetchServerPositions() {
-    FILE* fp = popen("curl -s --max-time 5 http://129.74.160.245:5000/positions/7", "r");
-    if (!fp) {
-        std::cerr << "[POSITIONS API] popen failed\n";
-        return {0, 0};
-    }
-
-    char buf[256];
+// Fetch symbol list from the exchange API. Returns id+ticker for each tradeable symbol.
+std::vector<SymbolInfo> fetchSymbols() {
+    FILE* fp = popen("curl -s --max-time 5 http://129.74.160.245:5000/symbols", "r");
+    if (!fp) { std::cerr << "[SYMBOLS API] popen failed\n"; return {}; }
+    char buf[8192];
     std::string resp;
     while (fgets(buf, sizeof(buf), fp)) resp += buf;
     pclose(fp);
+    if (resp.empty()) { std::cerr << "[SYMBOLS API] Empty response\n"; return {}; }
 
-    if (resp.empty()) {
-        std::cerr << "[POSITIONS API] Empty response\n";
-        return {0, 0};
+    std::vector<SymbolInfo> result;
+
+    // Walk each object in the "symbols" JSON array
+    size_t pos = resp.find("\"symbols\"");
+    if (pos == std::string::npos) return result;
+    pos = resp.find('[', pos);
+    if (pos == std::string::npos) return result;
+
+    while ((pos = resp.find('{', pos)) != std::string::npos) {
+        size_t end = resp.find('}', pos);
+        if (end == std::string::npos) break;
+        std::string obj = resp.substr(pos, end - pos + 1);
+
+        // id
+        size_t p = obj.find("\"id\"");
+        if (p == std::string::npos) { pos = end + 1; continue; }
+        p = obj.find(':', p) + 1;
+        uint32_t id;
+        try { id = static_cast<uint32_t>(std::stoi(obj.substr(p))); }
+        catch (...) { pos = end + 1; continue; }
+
+        // ticker
+        p = obj.find("\"ticker\"");
+        if (p == std::string::npos) { pos = end + 1; continue; }
+        p = obj.find('"', obj.find(':', p) + 1) + 1;
+        size_t q = obj.find('"', p);
+        if (q == std::string::npos) { pos = end + 1; continue; }
+
+        result.push_back({id, obj.substr(p, q - p)});
+        pos = end + 1;
     }
 
+    std::cout << "[SYMBOLS API] Loaded " << result.size() << " symbols\n";
+    return result;
+}
+
+// Fetch server-side net positions for all known symbols (non-zero entries only).
+std::map<uint32_t, int32_t> fetchServerPositions(const std::vector<SymbolInfo>& syms) {
+    FILE* fp = popen("curl -s --max-time 5 http://129.74.160.245:5000/positions/7", "r");
+    std::map<uint32_t, int32_t> result;
+    if (!fp) { std::cerr << "[POSITIONS API] popen failed\n"; return result; }
+    char buf[512];
+    std::string resp;
+    while (fgets(buf, sizeof(buf), fp)) resp += buf;
+    pclose(fp);
+    if (resp.empty()) { std::cerr << "[POSITIONS API] Empty response\n"; return result; }
+
     auto parseField = [&](const std::string& key) -> int32_t {
-        size_t pos = resp.find('"' + key + '"');
-        if (pos == std::string::npos) return 0;
-        pos = resp.find(':', pos);
-        if (pos == std::string::npos) return 0;
-        try { return static_cast<int32_t>(std::stoi(resp.substr(pos + 1))); }
+        size_t p = resp.find('"' + key + '"');
+        if (p == std::string::npos) return 0;
+        p = resp.find(':', p);
+        if (p == std::string::npos) return 0;
+        try { return static_cast<int32_t>(std::stoi(resp.substr(p + 1))); }
         catch (...) { return 0; }
     };
 
-    return {parseField("GOLD"), parseField("BLUE")};
+    for (const auto& sym : syms) {
+        int32_t val = parseField(sym.ticker);
+        if (val != 0) result[sym.id] = val;
+    }
+    return result;
 }
 
 const OrderBook* getBook(const MarketDataHandler& handler, Symbol symbol_id) {
@@ -237,42 +284,50 @@ int main(int argc, char* argv[]) {
 
         MarketDataHandler handler(snapshots_path, trades_path);
 
-        /* RISK CHECK (CHANGE TO HAVE ONE PER SYMBOL) */
-
         OrderEntryClient orderSender;
 
-        PositionTracker positionGold;
-        PNLTracker pnlGold(positionGold);
-        ExposureTracker exposureGold(orderSender, positionGold, 1);
+        struct SymbolContext {
+            std::string              ticker;
+            std::unique_ptr<PositionTracker> position;
+            std::unique_ptr<PNLTracker>      pnl;
+            std::unique_ptr<ExposureTracker> exposure;
+            std::unique_ptr<Strategy>        strategy;
+            std::unique_ptr<RiskSystem>      risk;
+        };
 
-        PositionTracker positionBlue;
-        PNLTracker pnlBlue(positionBlue);
-        ExposureTracker exposureBlue(orderSender, positionBlue, 2);
+        // Fetch live symbol list; fall back to hardcoded 1-12 if the API is unreachable
+        auto symbol_infos = fetchSymbols();
+        if (symbol_infos.empty()) {
+            std::cerr << "[WARN] Symbol API unavailable — falling back to symbols 1-12\n";
+            for (uint32_t i = 1; i <= 12; ++i)
+                symbol_infos.push_back({i, "SYM" + std::to_string(i)});
+        }
+        // Do not market-make the ETF (symbol 13)
+        symbol_infos.erase(
+            std::remove_if(symbol_infos.begin(), symbol_infos.end(),
+                           [](const SymbolInfo& s) { return s.id == 13; }),
+            symbol_infos.end());
 
-        Strategy marketMakerGold(positionGold, orderSender, params, exposureGold);
-        Strategy marketMakerBlue(positionBlue, orderSender, params, exposureBlue);
-
-        RiskSystem riskCheckerGold(marketMakerGold, orderSender, positionGold, exposureGold, riskLimits, pnlGold);
-        RiskSystem riskCheckerBlue(marketMakerBlue, orderSender, positionBlue, exposureBlue, riskLimits, pnlBlue);
-
-        riskCheckerGold.wire_callbacks(1);
-        riskCheckerBlue.wire_callbacks(2);
-
-        // Route every outbound order through the risk system's position/exposure/
-        // rate checks before it reaches the exchange.
-        marketMakerGold.setOrderGate([&](SIDE side, uint32_t qty, int32_t price) {
-            return riskCheckerGold.check_order(side, qty, price);
-        });
-        marketMakerBlue.setOrderGate([&](SIDE side, uint32_t qty, int32_t price) {
-            return riskCheckerBlue.check_order(side, qty, price);
-        });
-
-        marketMakerGold.setQtyCap([&](SIDE side) {
-            return riskCheckerGold.qty_headroom(side);
-        });
-        marketMakerBlue.setQtyCap([&](SIDE side) {
-            return riskCheckerBlue.qty_headroom(side);
-        });
+        std::map<uint32_t, SymbolContext> symbols;
+        for (const auto& si : symbol_infos) {
+            uint32_t sym = si.id;
+            SymbolContext ctx;
+            ctx.ticker   = si.ticker;
+            ctx.position = std::make_unique<PositionTracker>();
+            ctx.pnl      = std::make_unique<PNLTracker>(*ctx.position);
+            ctx.exposure = std::make_unique<ExposureTracker>(orderSender, *ctx.position, sym);
+            ctx.strategy = std::make_unique<Strategy>(*ctx.position, orderSender, params, *ctx.exposure);
+            ctx.risk     = std::make_unique<RiskSystem>(*ctx.strategy, orderSender, *ctx.position, *ctx.exposure, riskLimits, *ctx.pnl);
+            ctx.risk->wire_callbacks(sym);
+            RiskSystem* risk_ptr = ctx.risk.get();
+            ctx.strategy->setOrderGate([risk_ptr](SIDE side, uint32_t qty, int32_t price) {
+                return risk_ptr->check_order(side, qty, price);
+            });
+            ctx.strategy->setQtyCap([risk_ptr](SIDE side) {
+                return risk_ptr->qty_headroom(side);
+            });
+            symbols.emplace(sym, std::move(ctx));
+        }
 
         orderSender.setRateLimit(50);   // conservative start; tune after observing [OE] logs
 
@@ -371,67 +426,50 @@ int main(int argc, char* argv[]) {
 
                 if (!handler.isCaughtUp()) continue;
 
-                // ── Seq update ────────────────────────────────────────────────
-                riskCheckerGold.on_seq_update();
-                riskCheckerBlue.on_seq_update();
+                // ── Seq update + per-symbol market making ─────────────────────
+                for (auto& [sym, ctx] : symbols) {
+                    ctx.risk->on_seq_update();
 
-                // ── Gold ──────────────────────────────────────────────────────
-                const OrderBook* bookGold = getBook(handler, Symbol(1));
-                if (bookGold) {
-                    auto [bid_qty, bid_price, ask_qty, ask_price] = bookGold->getBestBidAsk();
-                    if (bid_price.raw() != 0 && ask_price.raw() != 0) {
-                        riskCheckerGold.update_market(bid_price.raw(), ask_price.raw());
-                        auto [bid_depth, ask_depth] = marketMakerGold.sampleDepth(*bookGold);
-                        double   slope = marketMakerGold.calcSlope(bid_depth, ask_depth);
-                        uint32_t qty   = marketMakerGold.calcQty(bid_depth + ask_depth);
-                        marketMakerGold.on_market_update(1, *bookGold, slope, bid_depth, ask_depth, qty);
-                    }
-                }
+                    const OrderBook* book = getBook(handler, Symbol(sym));
+                    if (!book) continue;
+                    auto [bid_qty, bid_price, ask_qty, ask_price] = book->getBestBidAsk();
+                    if (bid_price.raw() == 0 || ask_price.raw() == 0) continue;
 
-                // ── Blue ──────────────────────────────────────────────────────
-                const OrderBook* bookBlue = getBook(handler, Symbol(2));
-                if (bookBlue) {
-                    auto [bid_qty, bid_price, ask_qty, ask_price] = bookBlue->getBestBidAsk();
-                    if (bid_price.raw() != 0 && ask_price.raw() != 0) {
-                        riskCheckerBlue.update_market(bid_price.raw(), ask_price.raw());
-                        auto [bid_depth, ask_depth] = marketMakerBlue.sampleDepth(*bookBlue);
-                        double   slope = marketMakerBlue.calcSlope(bid_depth, ask_depth);
-                        uint32_t qty   = marketMakerBlue.calcQty(bid_depth + ask_depth);
-                        marketMakerBlue.on_market_update(2, *bookBlue, slope, bid_depth, ask_depth, qty);
-                    }
+                    ctx.risk->update_market(bid_price.raw(), ask_price.raw());
+                    auto [bid_depth, ask_depth] = ctx.strategy->sampleDepth(*book);
+                    double   slope = ctx.strategy->calcSlope(bid_depth, ask_depth);
+                    uint32_t qty   = ctx.strategy->calcQty(bid_depth + ask_depth);
+                    ctx.strategy->on_market_update(sym, *book, slope, bid_depth, ask_depth, qty);
                 }
 
                 // ── Status print ──────────────────────────────────────────────
-                auto printStatus = [](const char* name,
-                                    PositionTracker& pos,
-                                    ExposureTracker& exp,
-                                    PNLTracker&      pnl) {
-                    std::cout << "[" << name << "]"
-                            << " pos="      << static_cast<int32_t>(pos.getPosition().raw())
-                            << " net_exp="  << exp.get_net_exposure()
-                            << " buy_exp="  << exp.get_buy_exposure()
-                            << " sell_exp=" << exp.get_sell_exposure()
-                            << " buy_qty="  << exp.get_outstanding_buy_qty()
-                            << " sell_qty=" << exp.get_outstanding_sell_qty()
-                            << " rpnl="     << pnl.get_realized_pnl()
-                            << " upnl="     << pnl.get_unrealized_pnl()
-                            << " total="    << pnl.get_total_pnl()
-                            << "\n";
-                };
-
-                printStatus("GOLD", positionGold, exposureGold, pnlGold);
-                printStatus("BLUE", positionBlue, exposureBlue, pnlBlue);
+                for (const auto& [sym, ctx] : symbols) {
+                    std::cout << "[" << ctx.ticker << "]"
+                              << " pos="      << static_cast<int32_t>(ctx.position->getPosition().raw())
+                              << " net_exp="  << ctx.exposure->get_net_exposure()
+                              << " buy_exp="  << ctx.exposure->get_buy_exposure()
+                              << " sell_exp=" << ctx.exposure->get_sell_exposure()
+                              << " buy_qty="  << ctx.exposure->get_outstanding_buy_qty()
+                              << " sell_qty=" << ctx.exposure->get_outstanding_sell_qty()
+                              << " rpnl="     << ctx.pnl->get_realized_pnl()
+                              << " upnl="     << ctx.pnl->get_unrealized_pnl()
+                              << " total="    << ctx.pnl->get_total_pnl()
+                              << "\n";
+                }
             } 
         }
 
+        std::cout << "\n=== FINAL ORDER BOOKS ===\n";
+        for (const auto& [sym, book] : handler.getBooks()) {
+            displayOrderBook(book, sym);
+        }
+
         std::cout << std::endl << "Shutting down — cancelling all open orders...\n";
-        riskCheckerGold.cancel_all_orders();
-        riskCheckerBlue.cancel_all_orders();
+        for (auto& [sym, ctx] : symbols) ctx.risk->cancel_all_orders();
 
         // Prevent PNL-triggered emergency shutdown from disconnecting while
         // closing orders are still in flight.
-        riskCheckerGold.enter_closing_mode();
-        riskCheckerBlue.enter_closing_mode();
+        for (auto& [sym, ctx] : symbols) ctx.risk->enter_closing_mode();
 
         // Poll pending market-data packets to refresh the order books with the
         // latest BBO before sending any flatten orders.
@@ -492,13 +530,12 @@ int main(int argc, char* argv[]) {
         };
 
         refreshBooks();
-        uint64_t oid_gold = flattenPosition(positionGold, 1, "GOLD");
-        uint64_t oid_blue = flattenPosition(positionBlue, 2, "BLUE");
-
         {
             std::vector<uint64_t> oids;
-            if (oid_gold) oids.push_back(oid_gold);
-            if (oid_blue) oids.push_back(oid_blue);
+            for (auto& [sym, ctx] : symbols) {
+                uint64_t oid = flattenPosition(*ctx.position, static_cast<int>(sym), ctx.ticker.c_str());
+                if (oid) oids.push_back(oid);
+            }
             waitForFills(oids);
         }
 
@@ -506,10 +543,14 @@ int main(int argc, char* argv[]) {
         std::this_thread::sleep_for(std::chrono::milliseconds(500));
 
         std::cout << "\n[POSITIONS API] Querying server for residual positions from other sessions...\n";
-        auto [serverGold, serverBlue] = fetchServerPositions();
-        std::cout << "[POSITIONS API] GOLD=" << serverGold << " BLUE=" << serverBlue << "\n";
+        auto server_positions = fetchServerPositions(symbol_infos);
+        for (const auto& [sym, net] : server_positions) {
+            auto it = symbols.find(sym);
+            const char* ticker = (it != symbols.end()) ? it->second.ticker.c_str() : "UNKNOWN";
+            std::cout << "[POSITIONS API] " << ticker << "=" << net << "\n";
+        }
 
-        if (serverGold != 0 || serverBlue != 0) {
+        if (!server_positions.empty()) {
             auto flattenServer = [&](int32_t net, int symbol_id, const char* name) -> uint64_t {
                 if (net == 0) return 0;
                 SIDE side = (net > 0) ? SIDE::SELL : SIDE::BUY;
@@ -532,12 +573,13 @@ int main(int argc, char* argv[]) {
             };
 
             refreshBooks();
-            uint64_t soid_gold = flattenServer(serverGold, 1, "GOLD");
-            uint64_t soid_blue = flattenServer(serverBlue, 2, "BLUE");
-
             std::vector<uint64_t> soids;
-            if (soid_gold) soids.push_back(soid_gold);
-            if (soid_blue) soids.push_back(soid_blue);
+            for (const auto& [sym, net] : server_positions) {
+                auto it = symbols.find(sym);
+                const char* ticker = (it != symbols.end()) ? it->second.ticker.c_str() : "UNKNOWN";
+                uint64_t soid = flattenServer(net, static_cast<int>(sym), ticker);
+                if (soid) soids.push_back(soid);
+            }
             waitForFills(soids);
         }
 

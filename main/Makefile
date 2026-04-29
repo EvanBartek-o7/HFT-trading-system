@@ -74,19 +74,39 @@ CLOSE_OBJS := \
 
 CLOSE_BIN := $(BUILD_DIR)/close_positions
 
-.PHONY: all clean run run_live run_snapshot closepositions run_closepositions help
+ARB_OBJS := \
+	$(BUILD_DIR)/main_arb.o \
+	$(BUILD_DIR)/orderBook.o \
+	$(BUILD_DIR)/plo.o \
+	$(BUILD_DIR)/dgram.o \
+	$(BUILD_DIR)/data_handler.o \
+	$(BUILD_DIR)/network.o \
+	$(BUILD_DIR)/fileWriter.o \
+	$(BUILD_DIR)/evaluation.o \
+	$(BUILD_DIR)/oe_client.o \
+	$(BUILD_DIR)/risk_system_arb.o \
+	$(BUILD_DIR)/track_exposure.o \
+	$(BUILD_DIR)/track_PNL.o \
+	$(BUILD_DIR)/update_position.o \
+	$(BUILD_DIR)/strategy_arb.o
+
+ARB_BIN := $(BUILD_DIR)/trading_system_arb
+
+.PHONY: all clean run run_live run_snapshot closepositions run_closepositions arb run_arb help
 
 all: $(BIN)
 
 closepositions: $(CLOSE_BIN)
 
+arb: $(ARB_BIN)
+
 $(CLOSE_BIN): $(CLOSE_OBJS) | $(BUILD_DIR)
 	$(CXX) $(CXXFLAGS) -o $@ $(CLOSE_OBJS) $(LDFLAGS)
 
-$(BUILD_DIR)/close_positions.o: $(MAIN_SRC_DIR)/close_positions.cpp | $(BUILD_DIR)
-	$(CXX) $(CXXFLAGS) $(INCLUDES) -c -o $@ $(MAIN_SRC_DIR)/close_positions.cpp
-
 $(BIN): $(OBJS) | $(BUILD_DIR)
+	$(CXX) $(CXXFLAGS) -o $@ $^ $(LDFLAGS)
+
+$(ARB_BIN): $(ARB_OBJS) | $(BUILD_DIR)
 	$(CXX) $(CXXFLAGS) -o $@ $^ $(LDFLAGS)
 
 # --------------------
@@ -94,6 +114,12 @@ $(BIN): $(OBJS) | $(BUILD_DIR)
 # --------------------
 $(BUILD_DIR)/main.o: $(MAIN_SRC_DIR)/main.cpp $(MAIN_INC_DIR)/main.hpp $(CLASSES_INC_DIR)/types.hpp | $(BUILD_DIR)
 	$(CXX) $(CXXFLAGS) $(INCLUDES) -c -o $@ $(MAIN_SRC_DIR)/main.cpp
+
+# --------------------
+# main_arb
+# --------------------
+$(BUILD_DIR)/main_arb.o: $(MAIN_SRC_DIR)/main_arb.cpp $(MAIN_INC_DIR)/main_arb.hpp $(CLASSES_INC_DIR)/types.hpp | $(BUILD_DIR)
+	$(CXX) $(CXXFLAGS) $(INCLUDES) -c -o $@ $(MAIN_SRC_DIR)/main_arb.cpp
 
 # --------------------
 # order book (from classes)
@@ -144,10 +170,22 @@ $(BUILD_DIR)/oe_client.o: $(ORDERENTRY_SRC_DIR)/oe_client.cpp $(ORDERENTRY_INC_D
 	$(CXX) $(CXXFLAGS) $(INCLUDES) -c -o $@ $(ORDERENTRY_SRC_DIR)/oe_client.cpp
 
 # --------------------
+# close positions
+# --------------------
+$(BUILD_DIR)/close_positions.o: $(MAIN_SRC_DIR)/close_positions.cpp | $(BUILD_DIR)
+	$(CXX) $(CXXFLAGS) $(INCLUDES) -c -o $@ $(MAIN_SRC_DIR)/close_positions.cpp
+
+# --------------------
 # risk system
 # --------------------
 $(BUILD_DIR)/risk_system.o: $(RISK_SYSTEM_SRC_DIR)/risk_system.cpp $(RISK_SYSTEM_INC_DIR)/risk_system.hpp $(CLASSES_INC_DIR)/types.hpp $(RISK_SYSTEM_INC_DIR)/track_exposure.hpp $(RISK_SYSTEM_INC_DIR)/track_PNL.hpp $(RISK_SYSTEM_INC_DIR)/update_position.hpp | $(BUILD_DIR)
 	$(CXX) $(CXXFLAGS) $(INCLUDES) -c -o $@ $(RISK_SYSTEM_SRC_DIR)/risk_system.cpp
+
+# --------------------
+# risk system arb
+# --------------------
+$(BUILD_DIR)/risk_system_arb.o: $(RISK_SYSTEM_SRC_DIR)/risk_system_arb.cpp $(RISK_SYSTEM_INC_DIR)/risk_system_arb.hpp $(CLASSES_INC_DIR)/types.hpp $(RISK_SYSTEM_INC_DIR)/track_exposure.hpp $(RISK_SYSTEM_INC_DIR)/track_PNL.hpp $(RISK_SYSTEM_INC_DIR)/update_position.hpp | $(BUILD_DIR)
+	$(CXX) $(CXXFLAGS) $(INCLUDES) -c -o $@ $(RISK_SYSTEM_SRC_DIR)/risk_system_arb.cpp
 
 # --------------------
 # track exposure
@@ -174,6 +212,12 @@ $(BUILD_DIR)/strategy.o: $(STRATEGY_SRC_DIR)/strategy.cpp $(STRATEGY_INC_DIR)/st
 	$(CXX) $(CXXFLAGS) $(INCLUDES) -c -o $@ $(STRATEGY_SRC_DIR)/strategy.cpp
 
 # --------------------
+# strategy arb
+# --------------------
+$(BUILD_DIR)/strategy_arb.o: $(STRATEGY_SRC_DIR)/strategy_arb.cpp $(STRATEGY_INC_DIR)/strategy_arb.hpp $(CLASSES_INC_DIR)/types.hpp | $(BUILD_DIR)
+	$(CXX) $(CXXFLAGS) $(INCLUDES) -c -o $@ $(STRATEGY_SRC_DIR)/strategy_arb.cpp
+
+# --------------------
 # build dir
 # --------------------
 $(BUILD_DIR):
@@ -197,13 +241,18 @@ run_snapshot: $(BIN)
 run_closepositions: $(CLOSE_BIN)
 	./$(CLOSE_BIN) $(LIVE_MCAST_IP) $(LIVE_MCAST_PORT) $(SNAPSHOT_MCAST_IP) $(SNAPSHOT_MCAST_PORT) $(LOCAL_INTERFACE)
 
+run_arb: $(ARB_BIN)
+	./$(ARB_BIN) $(LIVE_MCAST_IP) $(LIVE_MCAST_PORT) $(SNAPSHOT_MCAST_IP) $(SNAPSHOT_MCAST_PORT) $(LOCAL_INTERFACE)
+
 help:
 	@echo "Targets:"
 	@echo "  all                - Build trading system"
 	@echo "  closepositions     - Build close_positions utility"
+	@echo "  arb                - Build arb trading system"
 	@echo "  clean              - Remove build artifacts"
 	@echo "  run                - Run trading system with both feeds"
 	@echo "  run_live           - Run with live feed only"
 	@echo "  run_snapshot       - Run with snapshot feed only"
 	@echo "  run_closepositions - Run close_positions utility"
+	@echo "  run_arb            - Run arb trading system with both feeds"
 	@echo "  help               - Show this help"

@@ -57,6 +57,29 @@ void Strategy::on_market_update(uint32_t symbol, const OrderBook& book,
     // Apply position skew
     auto [skewed_bid, skewed_ask] = applySkew(raw_bid, raw_ask, pos);
 
+    // Aggressive flatten: if position has been at or beyond flatten_threshold for
+    // flatten_hold_secs, cross the spread with flatten_qty to unwind gradually.
+    if (params_.flatten_threshold > 0
+            && std::abs(pos) >= static_cast<int32_t>(params_.flatten_threshold)) {
+        auto now = std::chrono::steady_clock::now();
+        auto& since = flatten_since_[symbol];
+        if (since == std::chrono::steady_clock::time_point{}) since = now;
+
+        auto held_secs = std::chrono::duration_cast<std::chrono::seconds>(now - since).count();
+        if (held_secs >= static_cast<int64_t>(params_.flatten_hold_secs)) {
+            uint32_t cross_qty = params_.flatten_qty > 0 ? params_.flatten_qty : qty;
+            std::cout << "[FLATTEN] " << symbol << " pos=" << pos
+                      << " held=" << held_secs << "s — crossing spread qty=" << cross_qty << "\n";
+            if (pos > 0)
+                skewed_ask = best_bid;   // sell at best bid → instant fill
+            else
+                skewed_bid = best_ask;   // buy at best ask → instant fill
+            qty = cross_qty;
+        }
+    } else {
+        flatten_since_.erase(symbol);  // position improved — reset the timer
+    }
+
     // Check if existing quotes are stale — if not, leave them
     auto it = quotes_.find(symbol);
     if (it != quotes_.end()) {
