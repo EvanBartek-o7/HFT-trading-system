@@ -148,6 +148,10 @@ private:
     std::vector<BasketCycle> active_cycles_;
     uint32_t                 open_baskets_;
 
+    // Passive bid state: at most one resting bid on either the ETF or the basket
+    int32_t passive_cycle_idx_   = -1;    // index into active_cycles_, or -1
+    bool    passive_side_is_etf_ = false; // true = passive ETF bid, false = basket bids
+
     // Fill routing: order_id → (cycle index, leg, stock index)
     struct OrderRef {
         uint32_t cycle_idx;
@@ -175,6 +179,11 @@ private:
 
     // Refresh stale resting exit orders when a new BBO arrives for that symbol
     void advanceActiveCycles(uint32_t symbol, const OrderBook& book);
+
+    // Passive bid management: rest a bid on the cheaper side (ETF or basket)
+    void managePassiveBids();
+    void postPassiveEntryOrders(uint32_t cycle_idx);
+    void cancelPassiveCycle();
 
     int   underlyingIndex(uint32_t symbol)            const;
     bool  allBBOsValid()                              const;

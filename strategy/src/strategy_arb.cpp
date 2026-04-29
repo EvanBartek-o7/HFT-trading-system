@@ -85,7 +85,8 @@ void StrategyArb::cancel_all_orders() {
         cancelCycle(i);
     active_cycles_.clear();
     order_registry_.clear();
-    open_baskets_ = 0;
+    open_baskets_      = 0;
+    passive_cycle_idx_ = -1;
 }
 
 void StrategyArb::shutdown() {
@@ -117,7 +118,6 @@ std::optional<double> StrategyArb::redemption_spread() const {
 
 void StrategyArb::evaluateArb() {
     if (shutdown_) return;
-    if (open_baskets_ >= params_.max_open_baskets) return;
     if (!allBBOsValid()) return;
 
     // Tick size for UNDY is 10; underlyings are 5.
@@ -125,20 +125,23 @@ void StrategyArb::evaluateArb() {
     const double tick = 5.0;
     const double min_edge = params_.min_spread_ticks * tick;
 
-    auto cspr = creation_spread();
-    if (cspr && *cspr > min_edge) {
-        std::cout << "[ARB] Creation opportunity: spread=" << *cspr
-                  << " ticks edge=" << (*cspr / tick) << "\n";
-        openCycle(ArbDirection::CREATION);
-        return;
+    if (open_baskets_ < params_.max_open_baskets) {
+        auto cspr = creation_spread();
+        if (cspr && *cspr > min_edge) {
+            std::cout << "[ARB] Creation opportunity: spread=" << *cspr
+                      << " ticks edge=" << (*cspr / tick) << "\n";
+            openCycle(ArbDirection::CREATION);
+        } else {
+            auto rspr = redemption_spread();
+            if (rspr && *rspr > min_edge) {
+                std::cout << "[ARB] Redemption opportunity: spread=" << *rspr
+                          << " ticks edge=" << (*rspr / tick) << "\n";
+                openCycle(ArbDirection::REDEMPTION);
+            }
+        }
     }
 
-    auto rspr = redemption_spread();
-    if (rspr && *rspr > min_edge) {
-        std::cout << "[ARB] Redemption opportunity: spread=" << *rspr
-                  << " ticks edge=" << (*rspr / tick) << "\n";
-        openCycle(ArbDirection::REDEMPTION);
-    }
+    managePassiveBids();
 }
 
 // ── Internal: cycle management ────────────────────────────────────────────────
@@ -236,6 +239,8 @@ void StrategyArb::handleFill(const OrderRef& ref, BasketCycle& cycle,
                 onCycleAbort(idx);
                 return;
             }
+            if (static_cast<int32_t>(idx) == passive_cycle_idx_)
+                passive_cycle_idx_ = -1;
             postExitOrders(idx);
         }
         break;
@@ -252,6 +257,8 @@ void StrategyArb::handleFill(const OrderRef& ref, BasketCycle& cycle,
             onCycleAbort(idx);
             return;
         }
+        if (static_cast<int32_t>(idx) == passive_cycle_idx_)
+            passive_cycle_idx_ = -1;
         postExitOrders(idx);
         break;
 
@@ -423,6 +430,8 @@ void StrategyArb::onCycleComplete(uint32_t cycle_idx) {
 
 void StrategyArb::onCycleAbort(uint32_t cycle_idx) {
     std::cerr << "[ARB] Cycle #" << cycle_idx << " ABORTED\n";
+    if (static_cast<int32_t>(cycle_idx) == passive_cycle_idx_)
+        passive_cycle_idx_ = -1;
     cancelCycle(cycle_idx);
     if (open_baskets_ > 0) --open_baskets_;
 }
@@ -521,4 +530,101 @@ Price StrategyArb::sumUnderlyingBids() const {
     int64_t sum = 0;
     for (const auto& bbo : underlying_bbo_) sum += bbo.best_bid.raw();
     return Price(static_cast<int32_t>(sum));
+}
+
+// ── Internal: passive bid management ─────────────────────────────────────────
+
+void StrategyArb::managePassiveBids() {
+    if (!allBBOsValid()) return;
+
+    int64_t etf_bid    = etf_bbo_.best_bid.raw();
+    int64_t basket_bid = sumUnderlyingBids().raw();
+
+    // Bid on the ETF when it is cheaper than the basket; bid on the basket otherwise.
+    bool want_etf = (etf_bid < basket_bid);
+
+    if (passive_cycle_idx_ >= 0) {
+        if (passive_side_is_etf_ == want_etf) return;  // already on the right side
+        cancelPassiveCycle();
+    }
+
+    if (open_baskets_ >= params_.max_open_baskets) return;
+
+    BasketCycle cycle;
+    cycle.direction = want_etf ? ArbDirection::REDEMPTION : ArbDirection::CREATION;
+    active_cycles_.push_back(std::move(cycle));
+    uint32_t idx = static_cast<uint32_t>(active_cycles_.size() - 1);
+    passive_cycle_idx_   = static_cast<int32_t>(idx);
+    passive_side_is_etf_ = want_etf;
+    ++open_baskets_;
+
+    std::cout << "[ARB] Passive bid: "
+              << (want_etf ? "ETF bid < basket bid — bidding ETF"
+                           : "basket bid < ETF bid — bidding basket")
+              << " etf_bid=" << etf_bid << " basket_bid=" << basket_bid << "\n";
+
+    postPassiveEntryOrders(idx);
+}
+
+void StrategyArb::postPassiveEntryOrders(uint32_t cycle_idx) {
+    BasketCycle& cycle = active_cycles_[cycle_idx];
+
+    if (cycle.direction == ArbDirection::REDEMPTION) {
+        Price px = etf_bbo_.best_bid;
+
+        if (order_gate_ && !order_gate_(SIDE::BUY, params_.basket_qty, px.raw())) {
+            std::cerr << "[ARB] Order gate blocked passive ETF bid\n";
+            cancelPassiveCycle();
+            return;
+        }
+
+        uint64_t oid = oe_.sendNewOrder(
+            ETF_SYMBOL_ID, SIDE::BUY, params_.basket_qty,
+            static_cast<int32_t>(px.raw()), ORDER_FLAGS::NONE);
+
+        if (oid == 0) {
+            std::cerr << "[ARB] sendNewOrder failed for passive ETF bid\n";
+            cancelPassiveCycle();
+            return;
+        }
+
+        cycle.etf_bid_id     = oid;
+        cycle.etf_bid_price  = px;
+        cycle.etf_bid_filled = false;
+        order_registry_[oid] = { cycle_idx, OrderRef::Leg::ETF_BID, 0 };
+
+    } else {
+        for (uint32_t i = 0; i < NUM_UNDERLYING; ++i) {
+            Price px = underlying_bbo_[i].best_bid;
+
+            if (order_gate_ && !order_gate_(SIDE::BUY, params_.basket_qty, px.raw())) {
+                std::cerr << "[ARB] Order gate blocked passive basket bid idx=" << i << "\n";
+                cancelPassiveCycle();
+                return;
+            }
+
+            uint64_t oid = oe_.sendNewOrder(
+                UNDERLYING_IDS[i], SIDE::BUY, params_.basket_qty,
+                static_cast<int32_t>(px.raw()), ORDER_FLAGS::NONE);
+
+            if (oid == 0) {
+                std::cerr << "[ARB] sendNewOrder failed for passive basket bid idx=" << i << "\n";
+                cancelPassiveCycle();
+                return;
+            }
+
+            cycle.underlying_bid_ids[i]     = oid;
+            cycle.underlying_bid_prices[i]  = px;
+            cycle.underlying_bids_filled[i] = false;
+            order_registry_[oid] = { cycle_idx, OrderRef::Leg::UNDERLYING_BID, i };
+        }
+    }
+}
+
+void StrategyArb::cancelPassiveCycle() {
+    if (passive_cycle_idx_ < 0) return;
+    uint32_t idx       = static_cast<uint32_t>(passive_cycle_idx_);
+    passive_cycle_idx_ = -1;
+    cancelCycle(idx);
+    if (open_baskets_ > 0) --open_baskets_;
 }
